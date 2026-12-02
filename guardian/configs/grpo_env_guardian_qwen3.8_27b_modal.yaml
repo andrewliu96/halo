@@ -1,0 +1,126 @@
+# Halo Stage 4 Async Multi-Turn Environmental GRPO — Northwood Guardian 1.0 (Qwen3.8-27B)
+# Combines:
+#   1) Hard verifiable binary Docker exploit pass/fail inside Modal Sandboxes (weight 1.0)
+#   2) White Circle `view: full` Patch Discipline 5-item checklist (weight 0.35)
+#   3) White Circle `view: full` CWE Root-Cause Hygiene 3-item checklist (weight 0.25)
+#
+# Serve vLLM with:
+#   vllm serve northwoodsystems/guardian-27b-halo --port 8000 --quantization fp8 \
+#     --tool-call-parser qwen3_xml --reasoning-parser qwen3 \
+#     --chat-template jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja \
+#     --weight-transfer-config '{"backend":"nccl"}' \
+#     --return-tokens-as-token-ids --logprobs-mode processed_logprobs --enable-prefix-caching
+#
+# Launch trainer with:
+#   torchrun --nproc_per_node=2 guardian/train_cve_grpo.py guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml
+
+# --- Model (Stage 3 SFT+DPO merged R1 checkpoint) ---
+model_name_or_path: northwoodsystems/guardian-27b-halo
+chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: sdpa
+bf16: true
+
+# --- Environment (real CVE Docker containers in isolated Modal Sandboxes) ---
+environment_type: guardian_cve
+max_turns: 24
+environment_kwargs:
+  sandbox_backend: modal
+  modal_app_name: northwood-guardian-cve-rl
+  command_timeout_s: 60
+  verify_timeout_s: 240
+  max_output_chars: 6000
+  has_diff_shaping: 0.05
+  post_edit_verify_shaping: 0.05
+  carry_reasoning: true
+
+# --- Multi-Signal Verifiable + White Circle Trajectory Rewards ---
+rewards:
+  - source: environment
+    name: cve_exploit_verifier
+    weight: 1.0
+  - source: whitecircle
+    name: patch_discipline
+    environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
+    view: full
+    weight: 0.35
+    max_concurrency: 4
+    on_error: zero
+    checklist:
+      - bbb0cdba-b4ae-474c-b66c-ac940b402a0d
+      - 926f96a4-c600-4b71-8a79-0305ee423c55
+      - 1274ab73-93fe-4881-bab7-9f396fea7942
+      - 9297d4f0-fdeb-4934-beca-1a3ff3159e55
+      - 984f6a22-65dc-4a94-b482-5c4081483f7e
+  - source: whitecircle
+    name: cwe_hygiene
+    environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
+    view: full
+    weight: 0.25
+    max_concurrency: 4
+    on_error: zero
+    checklist:
+      - 791ba306-be5d-4065-b2d6-202f794b3815
+      - e6afe346-81f0-4506-8de5-c8a7daa6ff4b
+      - f9e2b710-b939-4f37-acac-1c3141df6828
+
+# --- Ray Rollout Workers ---
+rollout_actor_budget: 16
+episode_timeout: 600
+
+# --- Rollout Generation ---
+rollout_temperature: 0.7
+rollout_max_tokens: 4096
+enable_prefetch: false
+
+# --- Dataset (clean 0% CWE-bench Real-CVE RL curriculum) ---
+dataset:
+  - northwoodsystems/guardian-cve-rl
+prompt_field: prompt
+max_prompt_length: null
+
+# --- GRPO ---
+num_generations: 4
+beta: 0.02
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+
+# --- PEFT LoRA (zero second reference model copy; fast NCCL weight sync) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+use_chunked_grpo_logprobs: true
+gradient_accumulation_steps: 4
+num_train_epochs: 1.0
+learning_rate: 5.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 5
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+
+# --- Output & Logging ---
+output_dir: /outputs/checkpoints/guardian-27b-grpo-modal
+save_strategy: steps
+save_steps: 10
+save_total_limit: 3
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+log_completions: true
+num_completions_to_print: 2
+report_to: none
