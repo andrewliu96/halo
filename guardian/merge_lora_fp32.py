@@ -65,6 +65,14 @@ def merge_lora_exact(
     t0 = time.time()
     base_dir = resolve_model_dir(base_model, local_only=local_only)
     adap_dir = resolve_model_dir(adapter, local_only=local_only)
+    if not (adap_dir / "adapter_config.json").exists():
+        ckpts = sorted(
+            [p for p in adap_dir.glob("checkpoint-*") if (p / "adapter_config.json").exists()],
+            key=lambda p: int(p.name.split("-")[-1]) if p.name.split("-")[-1].isdigit() else -1,
+        )
+        if ckpts:
+            adap_dir = ckpts[-1]
+            print(f"[merge] Auto-resolved latest checkpoint subdir: {adap_dir}", flush=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cfg = json.loads((adap_dir / "adapter_config.json").read_text(encoding="utf-8"))
