@@ -7,12 +7,12 @@ set -euo pipefail
 #   /outputs  -> private HF bucket northwoodsystems/halo-runs
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
-export HF_HOME=/outputs/hf
+export HF_HOME=/tmp/work/hf
 export HF_DATASETS_CACHE=/tmp/work/hf_datasets
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
 
-mkdir -p /tmp/work/models /tmp/work/checkpoints /outputs/hf /outputs/adapters /outputs/logs /outputs/models
+mkdir -p /tmp/work/hf /tmp/work/models /tmp/work/checkpoints /outputs/adapters /outputs/logs
 
 echo "=== [0/6] Environment & GPU check ==="
 nvidia-smi
