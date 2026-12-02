@@ -1,0 +1,18 @@
+{
+  "environment_id": "af9cdc2b-2190-4f94-af17-88fd151912f8",
+  "region": "us",
+  "sets": {
+    "patch_discipline": [
+      "bbb0cdba-b4ae-474c-b66c-ac940b402a0d",
+      "926f96a4-c600-4b71-8a79-0305ee423c55",
+      "1274ab73-93fe-4881-bab7-9f396fea7942",
+      "9297d4f0-fdeb-4934-beca-1a3ff3159e55",
+      "984f6a22-65dc-4a94-b482-5c4081483f7e"
+    ],
+    "cwe_hygiene": [
+      "791ba306-be5d-4065-b2d6-202f794b3815",
+      "e6afe346-81f0-4506-8de5-c8a7daa6ff4b",
+      "f9e2b710-b939-4f37-acac-1c3141df6828"
+    ]
+  }
+}

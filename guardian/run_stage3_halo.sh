@@ -11,13 +11,18 @@ export HF_HOME=/tmp/work/hf
 export HF_DATASETS_CACHE=/tmp/work/hf_datasets
 export TOKENIZERS_PARALLELISM=false
 export PYTHONUNBUFFERED=1
+unset FLA_DISABLE_BACKEND_DISPATCH || true
 
 mkdir -p /tmp/work/hf /tmp/work/models /tmp/work/checkpoints /outputs/adapters /outputs/logs
 
-echo "=== [0/6] Environment & GPU check ==="
+echo "=== [0/6] Environment, Competition Halo Overlay & GPU check ==="
 nvidia-smi
 cd /workspace
-python3 -c "import torch, transformers, trl, peft; print('torch', torch.__version__, 'transformers', transformers.__version__, 'trl', trl.__version__, 'peft', peft.__version__)"
+if [ -f /guardian/halo_competition_overlay.tar.gz ]; then
+  echo "[setup] Applying Halo competition-branch overlay (includes Hopper FLA gated-delta backward fix 67a433bb)..."
+  tar -xzf /guardian/halo_competition_overlay.tar.gz -C /workspace
+fi
+python3 -c "import torch, transformers, trl, peft; from halo.kernels.gated_delta_backward import uses_torch_gated_backward; print('torch', torch.__version__, 'transformers', transformers.__version__, 'trl', trl.__version__, 'peft', peft.__version__, 'torch_gated_bwd=', uses_torch_gated_backward())"
 
 # Ensure flash-linear-attention is present for fast Triton GatedDeltaNet on Qwen3.8-27B
 if ! python3 -c "import fla" 2>/dev/null; then
