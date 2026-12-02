@@ -1,0 +1,70 @@
+# Halo Stage 3A SFT — Northwood Guardian 1.0 (Qwen3.8-27B-super-adapter, Pure BF16 LoRA)
+# First GPU post-training recipe for Qwen/Qwen3.8-27B on Halo 1.3.0.
+# Runs on 1x H200 (141 GB) with SDPA (avoids Qwen3.5 M-RoPE FA2 varlen bug) + Triton GatedDeltaNet.
+
+# --- Model ---
+model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
+attn_implementation: sdpa
+bf16: true
+
+# --- Dataset (clean 0% CWE-bench Real-CVE + 8-language drills; pre-split train/test) ---
+dataset:
+  - northwoodsystems/guardian-cve-sft
+conversation_field: messages
+remove_unused_columns: false
+
+# --- Chat Template & Completion Masking (exact Qwen3.8 xhigh + qwen3_xml parity) ---
+chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
+force_chat_template: true
+train_on_completions_only: true
+assistant_message_template: "<|im_start|>assistant\n"
+pad_token: "<|endoftext|>"
+eos_token: "<|im_end|>"
+
+# --- LoRA (pure BF16, matching super-adapter's 7 linear projections) ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+# --- Sequence Length (100% coverage of max ~10.9k token trajectories; no cross-doc state leak) ---
+max_length: 14336
+packing: false
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1.0
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+weight_decay: 0.01
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+
+# --- Output & Checkpointing ---
+output_dir: /tmp/work/checkpoints/guardian-27b-sft-lora
+eval_strategy: steps
+eval_steps: 33
+save_strategy: steps
+save_steps: 33
+save_total_limit: 3
+save_only_model: true
+
+# --- Logging & Data ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
