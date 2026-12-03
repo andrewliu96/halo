@@ -1,45 +1,42 @@
 # Submission
 
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
-
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: `ft-hf`
+- Model: `Qwen/Qwen3.8-27B`
+- Category (optimization tracks): n/a
+- Reference row (optimization tracks): n/a
+- Best-use tracks: `modal`, `white-circle`, `openrouter`, `nebius`, `lovable`
+- Team lead: `@andrewliu96`
+- Branch of the public fork that holds the final code: `work`
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+We built the first GPU post-training and multi-turn Environmental Async-GRPO recipe for `Qwen/Qwen3.8-27B` (initialized from `harness-hub/Qwen3.8-27B-super-adapter`) on Halo 1.3.0 to improve real-world vulnerability remediation across 8 programming languages. We implemented `GuardianCVEEnvironment` (`guardian/cve_env.py`) to execute multi-turn `bash`, `read_file`, and `edit_file` trajectories inside real upstream CVE containers on Modal Sandboxes with SHA-256 anti-tamper guards and deterministic exploit verification. We paired executable verification with a 3-tier reward pyramid combining 8 custom White Circle `view: full` security policies (with paced event chunking in `halo/rewards/scorers/whitecircle.py` for 5 events/s compliance), an OpenRouter `anthropic/claude-opus-5.5` veto/audit `JudgeTerm`, and an expanded, un-hinted multi-site RL corpus (`northwoodsystems/guardian-cve-rl-v2`) augmented via OpenRouter and Nebius Token Factory.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+- Pending final Stage 4 Online Async-GRPO training and 3-seed reproducible evaluation on `northwoodsystems/guardian-cve-rl-v2` (`test` split, `Dev 94`, seed `42` + 3 repeats). All numbers will be recorded strictly from measured runs before `final_review: true`.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+bash guardian/launch_brev_grpo.sh guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+- Requires 2× H200 (141 GB; GPU 0 BF16 vLLM rollout server + GPU 1 Halo LoRA Async-GRPO trainer) or 4× H100 (80 GB; TP=2 BF16 vLLM + DP=2 trainer). Final wall-clock minutes will be recorded upon run completion.
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+- `Qwen/Qwen3.8-27B` (Apache-2.0)
+- `harness-hub/Qwen3.8-27B-super-adapter` (Apache-2.0)
+- Public real-world CVE environments from SEC-bench, LiveCVEBench, and PatchEval (strictly verified for zero eval overlap).
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+- Online RL targets single-container CVE environments (multi-container compose stacks are excluded from online RL sandboxes).
+- Earlier offline ablation (`R1`) showed static single-turn drills and timeout-negative DPO compressed long-horizon reasoning depth; Stage 4 RL intentionally initializes directly from merged `Qwen/Qwen3.8-27B` + `super-adapter` without offline brevity bias.
 
 ## Acknowledgment
 
-<!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
-
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: `@andrewliu96`, 2026-12-03
