@@ -21,16 +21,17 @@
 model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
 chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
 force_chat_template: true
-attn_implementation: sdpa
+attn_implementation: flash_attention_2
+fsdp_reshard_after_forward: true
 bf16: true
 
 # --- Environment (real CVE Docker containers in isolated Modal Sandboxes; bash + read_file + edit_file) ---
 environment_type: guardian_cve
-max_turns: 32
+max_turns: 24
 environment_kwargs:
   sandbox_backend: modal
   modal_app_name: northwood-guardian-cve-rl
-  sandbox_timeout_s: 1500
+  sandbox_timeout_s: 2400
   command_timeout_s: 90
   verify_timeout_s: 300
   max_output_chars: 6000
@@ -108,15 +109,15 @@ rollout_server_configs:
 rollout_connection_timeout: 180.0
 request_timeout: 600.0
 max_retries: 1
-episode_timeout: 1100
+episode_timeout: 2400
 
 # --- Rollout Generation (strictly on-policy temp=1.0, top_p=1.0; generous reasoning room!) ---
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 16384
-rollout_max_episode_tokens: 120000
+rollout_max_tokens: 12288
+rollout_max_episode_tokens: 65536
 rollout_stop_tokens: ["<|im_start|>"]
-enable_prefetch: false
+enable_prefetch: true
 
 # --- Dataset (clean 0% CWE-bench 649-Task Hardened Real-CVE + 100 Nebius Multi-Site RL v2 curriculum) ---
 dataset:
@@ -128,7 +129,7 @@ max_prompt_length: null
 # --- DAPO/GRPO (on-policy, token-mass balanced, degenerate groups dropped, gentle KL anchor) ---
 num_generations: 4
 loss_type: dapo
-beta: 0.02
+beta: 0.01
 num_iterations: 1
 epsilon: 0.2
 scale_rewards: batch
@@ -168,8 +169,8 @@ seed: 42
 # --- Output & Logging ---
 output_dir: /tmp/work/checkpoints/guardian-27b-r2-grpo
 save_strategy: steps
-save_steps: 10
-save_total_limit: 4
+save_steps: 5
+save_total_limit: 6
 save_only_model: true
 logging_steps: 1
 logging_first_step: true

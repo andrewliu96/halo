@@ -4,8 +4,15 @@ over ``POST /api/events``."""
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
+import json
+import os
+import time
 import uuid
 from collections.abc import Sequence
+from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from halo.env import env_str
@@ -70,6 +77,68 @@ def conversation_events(sample: ScoringSample, view: View) -> tuple[list[Event],
     return events, policy_ids
 
 
+def _wait_rate_limit_slot_sync(delay_s: float) -> None:
+    """Cross-process global rate limiter across all Ray actors and White Circle terms on this host."""
+    if delay_s <= 0:
+        return
+    lock_path = Path(os.environ.get("TMPDIR", "/tmp")) / "halo_whitecircle_rate.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            fh.seek(0)
+            raw = fh.read().strip()
+            last_ts = float(raw) if raw else 0.0
+            now = time.monotonic()
+            # Handle reboot/new-process monotonic offsets safely: if raw looks like wall-clock, use time.time().
+            now_wall = time.time()
+            wait = (last_ts + delay_s) - now_wall
+            if wait > 0:
+                time.sleep(min(wait, delay_s * 4.0))
+            fh.seek(0)
+            fh.truncate()
+            fh.write(f"{time.time():.6f}")
+            fh.flush()
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _wc_cache_dir() -> Path:
+    d = Path(os.environ.get("TMPDIR", "/tmp")) / "halo_wc_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _serialize_event_result(r: EventResult) -> dict:
+    policies = {}
+    for pid, outcome in (r.policies or {}).items():
+        policies[pid] = {"flagged": bool(outcome.flagged), "name": str(outcome.name)}
+    return {
+        "event_id": r.event_id,
+        "status": r.status,
+        "flagged": r.flagged,
+        "note": r.note,
+        "policies": policies,
+    }
+
+
+def _deserialize_event_results(payload: dict) -> dict[str, SimpleNamespace]:
+    out: dict[str, SimpleNamespace] = {}
+    for eid, row in payload.items():
+        pols = {
+            pid: SimpleNamespace(flagged=bool(p["flagged"]), name=str(p["name"]))
+            for pid, p in (row.get("policies") or {}).items()
+        }
+        out[eid] = SimpleNamespace(
+            event_id=row["event_id"],
+            status=row["status"],
+            flagged=row["flagged"],
+            note=row.get("note"),
+            policies=pols,
+        )
+    return out
+
+
 class WhiteCircleScorer(Scorer):
     """One request per sample, so no completion is checked against another's conversation; a conversation over
     :data:`MAX_EVENTS_PER_REQUEST` events goes in consecutive requests under one ``external_session_id``. The key is
@@ -103,23 +172,85 @@ class WhiteCircleScorer(Scorer):
             deadline = (
                 self.term.request_timeout * (self.term.max_retries + 1) + _MAX_RETRY_DELAY_S * self.term.max_retries
             )
-            chunk_size = max(1, min(MAX_EVENTS_PER_REQUEST, int(env_str("HALO_WHITECIRCLE_CHUNK_EVENTS") or MAX_EVENTS_PER_REQUEST)))
+            chunk_size = max(
+                1, min(MAX_EVENTS_PER_REQUEST, int(env_str("HALO_WHITECIRCLE_CHUNK_EVENTS") or MAX_EVENTS_PER_REQUEST))
+            )
             chunk_delay = float(env_str("HALO_WHITECIRCLE_CHUNK_DELAY_S") or 0.0)
-            for start in range(0, len(events), chunk_size):
-                if start > 0 and chunk_delay > 0:
-                    await asyncio.sleep(chunk_delay)
-                chunk = events[start : start + chunk_size]
+
+            # Deduplicate identical (environment_id, events) checks across sibling WhiteCircleTerms
+            # (e.g., patch_discipline + cwe_hygiene on the same environment) via atomic per-key lock & cache.
+            sig_src = json.dumps(
+                [self.term.environment_id, [e.model_dump() if hasattr(e, "model_dump") else vars(e) for e in events]],
+                sort_keys=True,
+                default=str,
+            ).encode("utf-8")
+            cache_key = hashlib.sha256(sig_src).hexdigest()
+            cache_dir = _wc_cache_dir()
+            cache_file = cache_dir / f"{cache_key}.json"
+            key_lock_path = cache_dir / f"{cache_key}.lock"
+
+            def _acquire_key_lock():
+                fh = open(key_lock_path, "a+")
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                return fh
+
+            lock_fh = await asyncio.to_thread(_acquire_key_lock)
+            try:
+                if cache_file.is_file():
+                    try:
+                        cached_payload = json.loads(cache_file.read_text(encoding="utf-8"))
+                        cached_results = _deserialize_event_results(cached_payload)
+                        return self._verdict([cached_results.get(event_id) for event_id in policy_ids])
+                    except Exception:
+                        pass
+
+                for start in range(0, len(events), chunk_size):
+                    chunk = events[start : start + chunk_size]
+                    batch = None
+                    for attempt in range(self.term.max_retries + 1):
+                        if chunk_delay > 0:
+                            await asyncio.to_thread(_wait_rate_limit_slot_sync, chunk_delay)
+                        try:
+                            async with asyncio.timeout(deadline):
+                                batch = await client.events.check_many(chunk, external_session_id=session)
+                        except TimeoutError:
+                            if attempt < self.term.max_retries:
+                                await asyncio.sleep(min(_MAX_RETRY_DELAY_S, 2.0 * (attempt + 1)))
+                                continue
+                            raise TimeoutError(f"POST /api/events exceeded its {deadline:g} s deadline") from None
+                        except wc.APIStatusError as e:
+                            if e.status_code in (429, 503) and attempt < self.term.max_retries:
+                                await asyncio.sleep(min(_MAX_RETRY_DELAY_S, 2.0 * (attempt + 1)))
+                                continue
+                            raise RuntimeError(
+                                f"POST /api/events answered {e.status_code}: {e.message[:_ERROR_BODY_CHARS]}"
+                            ) from None
+
+                        rate_limited = any(
+                            r.status == "failed" and "rate limit" in (r.note or "").lower() for r in batch.results
+                        )
+                        if rate_limited and attempt < self.term.max_retries:
+                            await asyncio.sleep(min(_MAX_RETRY_DELAY_S, 2.5 * (attempt + 1)))
+                            continue
+                        break
+
+                    if batch is not None:
+                        results.update({result.event_id: result for result in batch.results})
+
+                verdict = self._verdict([results.get(event_id) for event_id in policy_ids])
                 try:
-                    async with asyncio.timeout(deadline):
-                        batch = await client.events.check_many(chunk, external_session_id=session)
-                except TimeoutError:
-                    raise TimeoutError(f"POST /api/events exceeded its {deadline:g} s deadline") from None
-                except wc.APIStatusError as e:
-                    raise RuntimeError(
-                        f"POST /api/events answered {e.status_code}: {e.message[:_ERROR_BODY_CHARS]}"
-                    ) from None
-                results.update({result.event_id: result for result in batch.results})
-            return self._verdict([results.get(event_id) for event_id in policy_ids])
+                    tmp_file = cache_dir / f"{cache_key}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+                    serialized = {eid: _serialize_event_result(r) for eid, r in results.items()}
+                    tmp_file.write_text(json.dumps(serialized), encoding="utf-8")
+                    os.replace(tmp_file, cache_file)
+                except Exception:
+                    pass
+                return verdict
+            finally:
+                try:
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+                finally:
+                    lock_fh.close()
         except Exception as e:
             return ScoreResult(None, error=self._failed("check", e))
 

@@ -204,6 +204,7 @@ docker run --rm --name "guardian-trainer-${VLLM_PORT}" \
   --gpus all --network host --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 --shm-size=128g \
   -e CUDA_VISIBLE_DEVICES="${TRAIN_GPUS}" \
   -e CUDA_DEVICE_MAX_CONNECTIONS=1 \
+  -e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -e DIST_NCCL_TIMEOUT_MINUTES="${DIST_NCCL_TIMEOUT_MINUTES:-90}" \
   -e NCCL_DEBUG=WARN \
   -e NCCL_IB_DISABLE=1 \
@@ -217,7 +218,7 @@ docker run --rm --name "guardian-trainer-${VLLM_PORT}" \
   -e TMPDIR=/tmp/work/tmp \
   -e WHITECIRCLE_API_KEY="${WHITECIRCLE_API_KEY}" \
   -e HALO_WHITECIRCLE_CHUNK_EVENTS="${HALO_WHITECIRCLE_CHUNK_EVENTS:-4}" \
-  -e HALO_WHITECIRCLE_CHUNK_DELAY_S="${HALO_WHITECIRCLE_CHUNK_DELAY_S:-1.1}" \
+  -e HALO_WHITECIRCLE_CHUNK_DELAY_S="${HALO_WHITECIRCLE_CHUNK_DELAY_S:-1.15}" \
   -e OPENROUTER_HALO_API_KEY="${OPENROUTER_HALO_API_KEY}" \
   -e OPENROUTER_API_KEY="${OPENROUTER_API_KEY}" \
   -e MODAL_TOKEN_ID="${MODAL_TOKEN_ID}" \

@@ -119,15 +119,15 @@ class ModalCVESandboxBackend(CVESandboxBackend):
         app_name: str = "northwood-guardian-cve-rl",
         cpu: float = 2.0,
         memory_mb: int = 4096,
-        sandbox_timeout_s: int = 1500,
-        idle_timeout_s: int = 420,
+        sandbox_timeout_s: int = 2400,
+        idle_timeout_s: int | None = None,
         block_network: bool = True,
     ):
         self.app_name = app_name
         self.cpu = cpu
         self.memory_mb = memory_mb
         self.sandbox_timeout_s = sandbox_timeout_s
-        self.idle_timeout_s = idle_timeout_s
+        self.idle_timeout_s = int(idle_timeout_s) if idle_timeout_s is not None else int(sandbox_timeout_s)
         self.block_network = block_network
         self._app = None
 
@@ -142,8 +142,9 @@ class ModalCVESandboxBackend(CVESandboxBackend):
         modal, app = self._get_modal()
         img = modal.Image.from_registry(image)
         return modal.Sandbox.create(
-            "sleep",
-            "infinity",
+            "sh",
+            "-c",
+            "sleep 86400 || while true; do sleep 3600; done",
             image=img,
             app=app,
             cpu=self.cpu,
@@ -156,16 +157,19 @@ class ModalCVESandboxBackend(CVESandboxBackend):
     def exec_sync(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
         # Use `bash -c` (NOT `-lc`!) so Debian /etc/profile does not clobber Docker ENV PATH
         # (e.g., /usr/local/cargo/bin, /usr/local/go/bin, /opt/java/openjdk/bin).
+        # Use `text=False` and UTF-8 replacement decoding so binary PoC stdout never raises UnicodeDecodeError.
         wrapped = (
             'export PATH="$PATH:/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/openjdk/bin"; '
             f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
         )
         try:
-            proc = handle.exec("bash", "-c", wrapped, timeout=timeout_s)
-            stdout = proc.stdout.read()
-            stderr = proc.stderr.read()
+            proc = handle.exec("bash", "-c", wrapped, timeout=timeout_s, text=False)
+            raw_out = proc.stdout.read()
+            raw_err = proc.stderr.read()
             rc = proc.wait()
-            combined = (stdout or "") + (("\n" + stderr) if stderr else "")
+            stdout = raw_out.decode("utf-8", errors="replace") if isinstance(raw_out, bytes) else (raw_out or "")
+            stderr = raw_err.decode("utf-8", errors="replace") if isinstance(raw_err, bytes) else (raw_err or "")
+            combined = stdout + (("\n" + stderr) if stderr else "")
             return int(rc), combined
         except TimeoutError:
             return 124, f"[COMMAND TIMED OUT AFTER {timeout_s}s]"
