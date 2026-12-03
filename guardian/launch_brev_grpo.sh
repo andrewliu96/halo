@@ -196,7 +196,7 @@ SYNC_PID=$!
 # Scale gradient_accumulation_steps cleanly with DP so global batch stays 16 episodes/step (4 prompts x 4 gens)
 GRAD_ACC_OVERRIDE=""
 if [ "${TRAIN_NPROC}" -ge 2 ]; then
-  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps 8"
+  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps=8"
 fi
 
 echo "=== [6/6] Launch Halo Stage 4 Async Environmental GRPO Trainer on GPU(s) [${TRAIN_GPUS}] ==="

@@ -44,7 +44,7 @@ environment_kwargs:
 # --- 3-Tier Multi-Partner Rewards (Modal Docker + White Circle 8-Policy + OpenRouter Opus 5.5 Judge) ---
 rewards:
   - source: environment
-    name: cve_exploit_verifier
+    name: objective
     weight: 1.0
   - source: whitecircle
     name: patch_discipline
@@ -53,7 +53,7 @@ rewards:
     weight: 0.30
     max_concurrency: 2
     max_retries: 6
-    on_error: zero
+    on_error: neutral
     checklist:
       - bbb0cdba-b4ae-474c-b66c-ac940b402a0d
       - 926f96a4-c600-4b71-8a79-0305ee423c55
@@ -67,7 +67,7 @@ rewards:
     weight: 0.20
     max_concurrency: 2
     max_retries: 6
-    on_error: zero
+    on_error: neutral
     checklist:
       - 791ba306-be5d-4065-b2d6-202f794b3815
       - e6afe346-81f0-4506-8de5-c8a7daa6ff4b
