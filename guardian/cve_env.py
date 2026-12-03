@@ -663,7 +663,6 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
     ) -> EpisodeGrade:
         """Called synchronously by Halo's _finalize_step (never calls asyncio.run inside a running loop!)."""
         state = self._state_for(trajectory)
-        tool_shaping = self._tool_use_shaping(trajectory)
         if state is None or state.backend_handle is None:
             return self._invalid_grade(trajectory, "missing CVE sandbox handle at grading time")
 
@@ -679,10 +678,11 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         trajectory.info["post_edit_verify"] = verified_after_edit
         trajectory.info["cve_passed"] = passed
 
+        # Note: `tool_shaping` is automatically injected by NativeToolUseEnvironment._episode_shaping;
+        # returning it again here would raise ValueError("reward component 'reward/tool_shaping' is declared twice").
         return EpisodeGrade(
             objective=1.0 if passed else 0.0,
             shaping={
-                "tool_shaping": tool_shaping,
                 "has_diff": self.has_diff_shaping if has_diff else 0.0,
                 "post_edit_verify": self.post_edit_verify_shaping if (has_diff and verified_after_edit) else 0.0,
             },
