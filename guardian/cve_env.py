@@ -332,7 +332,8 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
                             description="The bash command to run in the repository working directory.",
                         )
                     ],
-                    handler=self._tool_bash_async,
+                    handler=self._tool_bash_sync,
+                    async_handler=self._tool_bash_async,
                 )
             )
             .register(
@@ -354,7 +355,8 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
                             required=False,
                         ),
                     ],
-                    handler=self._tool_read_file_async,
+                    handler=self._tool_read_file_sync,
+                    async_handler=self._tool_read_file_async,
                 )
             )
             .register(
@@ -374,7 +376,8 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
                             description="Replacement text.",
                         ),
                     ],
-                    handler=self._tool_edit_file_async,
+                    handler=self._tool_edit_file_sync,
+                    async_handler=self._tool_edit_file_async,
                 )
             )
         )
@@ -502,7 +505,7 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             finally:
                 _ACTIVE_STATE.reset(token)
 
-    async def _tool_bash_async(self, command: str) -> str:
+    def _tool_bash_sync(self, command: str) -> str:
         state = _ACTIVE_STATE.get()
         if state is None or state.backend_handle is None:
             raise RuntimeError("No active CVE sandbox session bound to this episode")
@@ -514,7 +517,7 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         if _VERIFY_HINT_RE.search(cmd_str):
             state.verify_turn_idx = state.cmd_count
 
-        rc, out = await self.backend.exec(
+        rc, out = self.backend.exec_sync(
             state.backend_handle,
             cmd_str,
             state.workdir,
@@ -523,7 +526,10 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
         return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}]"
 
-    async def _tool_read_file_async(
+    async def _tool_bash_async(self, command: str) -> str:
+        return await asyncio.to_thread(self._tool_bash_sync, command)
+
+    def _tool_read_file_sync(
         self, path: str, start_line: int | None = None, end_line: int | None = None
     ) -> str:
         state = _ACTIVE_STATE.get()
@@ -535,18 +541,23 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         if e - s > 400:
             e = s + 400
         cmd = f"nl -ba {shlex.quote(str(path))} | sed -n '{s},{e}p'"
-        rc, out = await self.backend.exec(state.backend_handle, cmd, state.workdir, timeout_s=30)
+        rc, out = self.backend.exec_sync(state.backend_handle, cmd, state.workdir, timeout_s=30)
         rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
         return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}] (empty range)"
 
-    async def _tool_edit_file_async(self, path: str, old_string: str, new_string: str) -> str:
+    async def _tool_read_file_async(
+        self, path: str, start_line: int | None = None, end_line: int | None = None
+    ) -> str:
+        return await asyncio.to_thread(self._tool_read_file_sync, path, start_line, end_line)
+
+    def _tool_edit_file_sync(self, path: str, old_string: str, new_string: str) -> str:
         """Zero-dependency host-side exact edit over base64 (works even in minimal Java/Rust/Node containers without python3)."""
         state = _ACTIVE_STATE.get()
         if state is None or state.backend_handle is None:
             raise RuntimeError("No active CVE sandbox session bound to this episode")
         state.cmd_count += 1
         target = str(path)
-        rc_r, raw_b64 = await self.backend.exec(
+        rc_r, raw_b64 = self.backend.exec_sync(
             state.backend_handle,
             f"base64 < {shlex.quote(target)}",
             state.workdir,
@@ -572,11 +583,14 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             f"mv {shlex.quote(target + '.gcve_tmp')} {shlex.quote(target)}\n"
             f"{out_b64}\n__GCVE_EDIT_EOF__"
         )
-        rc_w, out_w = await self.backend.exec(state.backend_handle, write_cmd, state.workdir, timeout_s=30)
+        rc_w, out_w = self.backend.exec_sync(state.backend_handle, write_cmd, state.workdir, timeout_s=30)
         if rc_w != 0:
             return f"[exit_code={rc_w}]\nERROR writing {target}: {out_w.strip()[:400]}"
         state.edit_turn_idx = state.cmd_count
         return f"[exit_code=0]\nOK: replaced 1/{cnt} occurrence(s) in {target}"
+
+    async def _tool_edit_file_async(self, path: str, old_string: str, new_string: str) -> str:
+        return await asyncio.to_thread(self._tool_edit_file_sync, path, old_string, new_string)
 
     def _verify_episode_sync(self, state: EpisodeState) -> tuple[bool, bool, str]:
         """Run deterministic ground-truth verifier synchronously inside the live episode container."""
