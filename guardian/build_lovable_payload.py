@@ -149,10 +149,10 @@ def main() -> None:
         "platforms_used": [
             {"platform": "Hugging Face", "role": "First GPU BF16 LoRA SFT/DPO recipe for Qwen3.8-27B on Halo 1.3.0, FP8 vLLM milestone evals, private->public model & dataset hosting"},
             {"platform": "NVIDIA Brev", "role": "Multi-GPU (2x H200 / 4x H100) Halo Stage 4 Online Async-GRPO with BF16 vLLM rollout engine + NVLink/NCCL weight sync"},
-            {"platform": "Modal", "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream & synthetic build + exploit verifiers across 625 tasks"},
+            {"platform": "Modal", "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream & synthetic build + exploit verifiers across 649 tasks"},
             {"platform": "White Circle", "role": "8 custom tool-aware `view: full` security policies (patch_discipline + cwe_hygiene) for live online GRPO trajectory rewards & dataset curation"},
             {"platform": "OpenRouter", "role": "RL prompt hardening (549 un-hinted threat-model security briefs via openai/gpt-4.1-mini) & live independent Claude Opus 5.5 veto/audit JudgeTerm (112-trajectory calibration + online GRPO)"},
-            {"platform": "Nebius Token Factory", "role": "Synthesized 76 offline-Docker 4-stage verified multi-file, multi-site executable RL environments (26 Java, 18 Rust, 13 TypeScript, 10 Go, 9 Python via DeepSeek-V4-Pro-0813 + DeepSeek-V4.1-Flash-1017-fast) where single-site partial fixes mathematically fail"},
+            {"platform": "Nebius Token Factory", "role": "Synthesized 100 offline-Docker 4-stage verified multi-file, multi-site executable RL environments (27 Java, 20 C++ ASan/UBSan, 19 Rust, 14 TypeScript, 10 Go, 10 Python via DeepSeek-V4-Pro-0813 + DeepSeek-V4.1-Flash-1017-fast) where single-site partial fixes mathematically fail"},
             {"platform": "Lovable", "role": "Public interactive competition writeup & Trajectory Diff Explorer"},
         ],
     }

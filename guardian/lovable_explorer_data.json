@@ -632,18 +632,18 @@
       }
     },
     "rl_v2_hardened": {
-      "train_count": 625,
+      "train_count": 649,
       "test_count": 94,
       "extra_livecve_added": 39,
       "train_langs": {
-        "python": 87,
+        "python": 88,
         "javascript": 83,
         "go": 74,
-        "java": 27,
-        "rust": 18,
-        "typescript": 20,
+        "java": 28,
+        "rust": 19,
+        "typescript": 21,
         "c": 268,
-        "cpp": 25,
+        "cpp": 45,
         "php": 23
       },
       "test_langs": {
@@ -667,22 +667,23 @@
       },
       "contamination_checked": true,
       "base_real_cve_train_count": 549,
-      "nebius_synthetic_added": 76,
+      "nebius_synthetic_added": 100,
       "nebius_synthetic_langs": {
+        "cpp": 20,
         "go": 10,
-        "java": 26,
-        "python": 9,
-        "rust": 18,
-        "typescript": 13
+        "java": 27,
+        "python": 10,
+        "rust": 19,
+        "typescript": 14
       },
       "nebius_generator_models": {
-        "nebius:deepseek-ai/DeepSeek-V4-Pro-0813": 69,
+        "nebius:deepseek-ai/DeepSeek-V4-Pro-0813": 93,
         "nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": 7
       },
       "train_sources": {
         "PatchEval-verified": 199,
         "LiveCVEBench-verified": 71,
-        "Nebius-Synthetic-MultiSite": 76,
+        "Nebius-Synthetic-MultiSite": 100,
         "SEC-bench-cve": 185,
         "SEC-bench-oss": 94
       },
@@ -1755,7 +1756,7 @@
     },
     {
       "platform": "Modal",
-      "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream & synthetic build + exploit verifiers across 625 tasks"
+      "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream & synthetic build + exploit verifiers across 649 tasks"
     },
     {
       "platform": "White Circle",
@@ -1767,7 +1768,7 @@
     },
     {
       "platform": "Nebius Token Factory",
-      "role": "Synthesized 76 offline-Docker 4-stage verified multi-file, multi-site executable RL environments (26 Java, 18 Rust, 13 TypeScript, 10 Go, 9 Python via DeepSeek-V4-Pro-0813 + DeepSeek-V4.1-Flash-1017-fast) where single-site partial fixes mathematically fail"
+      "role": "Synthesized 100 offline-Docker 4-stage verified multi-file, multi-site executable RL environments (27 Java, 20 C++ ASan/UBSan, 19 Rust, 14 TypeScript, 10 Go, 10 Python via DeepSeek-V4-Pro-0813 + DeepSeek-V4.1-Flash-1017-fast) where single-site partial fixes mathematically fail"
     },
     {
       "platform": "Lovable",

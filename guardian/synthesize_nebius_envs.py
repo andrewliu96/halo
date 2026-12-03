@@ -109,6 +109,18 @@ LANG_CONFIG: dict[str, dict[str, str]] = {
             "In held-out `eval_test_files`: include `tests/test_security.py` using `unittest` and `run-tests.sh` that runs `set -e; cd /workspace; PYTHONPATH=/workspace python3 -m unittest discover -s tests -v; PYTHONPATH=/workspace python3 -m unittest discover -s /eval_tests/tests -v`."
         ),
     },
+    "cpp": {
+        "image": "gcc:13-bookworm",
+        "workdir": "/workspace",
+        "rules": (
+            "Pure C++20 stdlib + POSIX ONLY (zero external libraries/vcpkg/cmake downloads; compiles offline with `g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread`). "
+            "Put public headers in `include/*.hpp` and put sibling vulnerable implementations in AT LEAST TWO (ideally 3) separate `src/*.cpp` files (NEVER put `main()` inside `src/*.cpp`!). "
+            "CRITICAL: Keep `include/*.hpp` stable so `reference_fix_files` ONLY edits `src/*.cpp` files (never changing public signatures in headers), ensuring partial single-file fixes compile cleanly! "
+            "Put visible functional tests in `tests/functional_test.cpp` (with `int main()` returning 0 on pass, non-zero on failure). "
+            "Include `scripts/test.sh` that compiles and runs functional tests with ASan+UBSan (`set -euo pipefail; g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Iinclude -Isrc src/*.cpp tests/functional_test.cpp -o /tmp/functional_test && ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 /tmp/functional_test`). "
+            "In held-out `eval_test_files`: include `tests/security_test.cpp` (testing BOTH benign edge cases AND exploit payloads against EVERY sibling site sequentially so ASan/UBSan crashes or security assertions exit non-zero if ANY single site remains vulnerable!) and `run-tests.sh` that runs `bash /workspace/scripts/test.sh` AND then compiles & runs `/eval_tests/tests/security_test.cpp` with `-fsanitize=address,undefined` and `ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`."
+        ),
+    },
 }
 
 
@@ -382,6 +394,68 @@ def build_blueprints() -> list[Blueprint]:
         ("py-10-idor-mass-assignment", "python", "TenantDocs multi-tenant workspace & profile backend",
          "Cross-tenant IDOR on document/export handlers and mass-assignment privilege escalation on profile updates",
          "3 sibling handlers: document reader/exporter, bulk delete handler, and user profile patcher"),
+
+        # ---------------- C++ (20, compiled with ASan + UBSan on gcc:13-bookworm) ----------------
+        ("cpp-01-heap-oob-parsers", "cpp", "WireFrame C++ binary TLV & network frame decoder library",
+         "Heap buffer overflow from trusting attacker-controlled length headers during memcpy/buffer writes (caught by ASan)",
+         "3 sibling decoders: TLV record decoder, length-prefixed frame reader, and chunked payload parser"),
+        ("cpp-02-stack-buf-overflow", "cpp", "NetLog C++ HTTP header, route, and cookie parser",
+         "Stack buffer overflow via unsafe C-string copies (`strcpy`/`sprintf`/`memcpy`) into fixed-size stack char buffers (caught by ASan)",
+         "3 sibling parsers: HTTP header parser, URL route extractor, and cookie pair parser"),
+        ("cpp-03-int-overflow-alloc", "cpp", "BinStore C++ archive, bitmap, and table binary loader",
+         "Integer overflow in `count * elem_size` or `offset + length` bypassing bounds checks and causing undersized allocation / OOB write (caught by ASan/UBSan)",
+         "3 sibling loaders: archive table loader, bitmap raster allocator, and indexed record reader"),
+        ("cpp-04-uaf-session-cache", "cpp", "PoolCache C++ in-memory session, pub/sub, and cache manager",
+         "Use-after-free / dangling pointer access after eviction or unsubscribe (caught by ASan)",
+         "3 sibling managers: session pool evictor, event subscriber bus, and LRU cache handle"),
+        ("cpp-05-oob-read-codecs", "cpp", "ProtoDecode C++ RLE, Varint, and TLV binary stream decoders",
+         "Out-of-bounds read past input buffer end on truncated or crafted binary payloads (caught by ASan)",
+         "3 sibling decoders: RLE byte decompressor, varint stream reader, and TLV field scanner"),
+        ("cpp-06-signed-idx-underflow", "cpp", "RingBuf C++ circular buffer, record store, and slice view library",
+         "Negative signed `int` index or length bypassing upper-only `< size` bounds checks causing OOB access (caught by ASan)",
+         "3 sibling modules: circular ring buffer reader, indexed record table, and byte slice extractor"),
+        ("cpp-07-null-deref-ast", "cpp", "ConfigTree C++ AST configuration & expression evaluator",
+         "Missing null-pointer validation on malformed or missing child nodes causing null dereference / UBSan crash",
+         "3 sibling evaluators: nested config reader, expression evaluator, and schema field validator"),
+        ("cpp-08-path-traversal-fs", "cpp", "AssetSrv C++20 `std::filesystem` file, template, and bundle server",
+         "Path traversal via `..`, absolute paths, and sibling-directory prefix bugs (`/srv/pub` vs `/srv/pub-secret`)",
+         "3 sibling loaders: static file loader, template store reader, and bundle asset exporter"),
+        ("cpp-09-cmd-arg-injection", "cpp", "BuildOps C++ developer CLI & subprocess automation library",
+         "OS command injection via shell string interpolation (`popen`/`std::system`) and flag injection",
+         "3 sibling wrappers: archive inspector, file diff helper, and log grep wrapper (using local helper scripts or POSIX tools)"),
+        ("cpp-10-crlf-http-headers", "cpp", "HttpCore C++ HTTP/1.1 response, redirect, and cookie serializer",
+         "CRLF (`\\r\\n`) HTTP header injection enabling response splitting and header smuggling",
+         "3 sibling builders: response header builder, redirect header formatter, and Set-Cookie builder"),
+        ("cpp-11-secret-log-leak", "cpp", "AuthLog C++ audit logger & connection diagnostic formatter",
+         "Sensitive credentials/tokens/passwords leaked in logs and formatted error messages plus newline log forging",
+         "3 sibling loggers: auth audit logger, database connection error formatter, and proxy request auditor"),
+        ("cpp-12-format-string-vuln", "cpp", "DiagFmt C++ diagnostic, metric, and error message formatter",
+         "Untrusted input passed as printf/snprintf format string enabling format-string memory read/crash",
+         "3 sibling formatters: audit event formatter, metric label formatter, and error detail formatter"),
+        ("cpp-13-toctou-mutex-race", "cpp", "LedgerMT C++ multi-threaded credit, quota, and voucher engine",
+         "Missing `std::mutex` synchronization on check-then-act balance updates enabling concurrent overdraft/double-spend",
+         "3 sibling operations: wallet transfer service, API quota debit service, and voucher redemption service"),
+        ("cpp-14-recursion-depth-dos", "cpp", "ExprParse C++ recursive JSON, S-expression, and filter parser",
+         "Unbounded recursion depth on deeply nested untrusted input lacking a safe max-depth limit",
+         "3 sibling parsers: nested JSON value parser, S-expression parser, and boolean filter parser"),
+        ("cpp-15-unbounded-alloc-oom", "cpp", "RpcCodec C++ binary RPC envelope & batch record deserializer",
+         "Trusting untrusted 32-bit length/count headers before checking remaining input bytes or max cap, causing OOM/bad_alloc DoS",
+         "3 sibling decoders: RPC frame decoder, batch record reader, and key-value table decoder"),
+        ("cpp-16-auth-timing-bypass", "cpp", "TokenAuth C++ stateless MAC token & signed-request verifier",
+         "Empty-signature acceptance, prefix-only match, non-constant-time comparison, and missing expiration check",
+         "3 sibling verifiers: API bearer token verifier, webhook MAC verifier, and signed download verifier"),
+        ("cpp-17-tenant-idor-store", "cpp", "VaultDoc C++ multi-tenant document & bulk export engine",
+         "Missing tenant ownership checks allowing cross-tenant reads, bulk exports, and deletions",
+         "3 sibling services: document reader, bulk archive exporter, and document deleter"),
+        ("cpp-18-html-xss-render", "cpp", "PageGen C++ HTML report, attribute, and error page generator",
+         "Missing HTML entity, attribute quote, and `</script>` escaping enabling XSS injection",
+         "3 sibling renderers: HTML report builder, error page formatter, and HTML attribute serializer"),
+        ("cpp-19-ssrf-ip-guard", "cpp", "NetProbe C++ outbound webhook & proxy URL policy validator",
+         "SSRF validation bypasses via IPv4-mapped IPv6, loopback, RFC1918, metadata `169.254.169.254`, and non-http schemes",
+         "3 sibling guards: webhook URL guard, feed fetcher guard, and reverse-proxy target guard"),
+        ("cpp-20-path-acl-canonical", "cpp", "RouteACL C++ reverse-proxy path authorization filter",
+         "Unnormalized URL paths (`//admin`, `/public/../admin`, `%2e%2e`) bypassing prefix-based route ACLs",
+         "3 sibling guards: API route guard, static mount guard, and internal metrics guard"),
     ]
 
     bps: list[Blueprint] = []
@@ -463,6 +537,8 @@ def _call_nebius(api_key: str, model: str, messages: list[dict[str, str]], max_t
             "messages": messages,
             "temperature": 0.35,
             "max_tokens": max_tokens,
+            "stream": True,
+            "stream_options": {"include_usage": True},
             "response_format": {"type": "json_object"},
         }
     ).encode("utf-8")
@@ -474,14 +550,29 @@ def _call_nebius(api_key: str, model: str, messages: list[dict[str, str]], max_t
             "Content-Type": "application/json",
         },
     )
-    with urllib.request.urlopen(req, timeout=150) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    choice = data["choices"][0]
-    msg = choice["message"]
-    content = (msg.get("content") or "").strip()
-    usage = data.get("usage") or {}
+    chunks: list[str] = []
+    usage: dict[str, Any] = {}
+    finish_reason = None
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line.startswith("data:"):
+                continue
+            data_s = line[5:].strip()
+            if data_s == "[DONE]":
+                break
+            d = json.loads(data_s)
+            if d.get("usage"):
+                usage = d["usage"]
+            for c in d.get("choices") or []:
+                if c.get("finish_reason"):
+                    finish_reason = c["finish_reason"]
+                delta = c.get("delta") or {}
+                if delta.get("content"):
+                    chunks.append(delta["content"])
+    content = "".join(chunks).strip()
     if not content:
-        raise ValueError(f"Empty content (finish_reason={choice.get('finish_reason')}, completion_tokens={usage.get('completion_tokens')})")
+        raise ValueError(f"Empty content (finish_reason={finish_reason}, completion_tokens={usage.get('completion_tokens')})")
     return content, usage
 
 

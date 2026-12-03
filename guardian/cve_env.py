@@ -49,7 +49,7 @@ _EDIT_HINT_RE = re.compile(
     r"\b(sed\s+-i|perl\s+-pi|python3?\s+-c|cat\s*<<|tee\b|patch\b|git\s+apply|mv\b|cp\b)\b|>>?\s*\S+"
 )
 _VERIFY_HINT_RE = re.compile(
-    r"\b(secb\s+(build|repro)|pytest|unittest|go\s+test|npm\s+test|yarn\s+test|node\s+--test|mvn\s+test|cargo\s+test|javac\b|scripts/test\.sh|make\b|cmake\b|ctest\b|ninja\b)\b"
+    r"\b(secb\s+(build|repro)|pytest|unittest|go\s+test|npm\s+test|yarn\s+test|node\s+--test|mvn\s+test|cargo\s+test|javac\b|g\+\+|clang\+\+|scripts/test\.sh|make\b|cmake\b|ctest\b|ninja\b)\b"
 )
 
 GUARDIAN_CVE_SYSTEM_PROMPT = (

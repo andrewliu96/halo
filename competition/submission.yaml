@@ -89,7 +89,7 @@ finetune:
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 partner:
-  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (76 offline-Docker 4-stage verified multi-site Java/Rust/TypeScript/Go/Python executable RL environments via guardian/synthesize_nebius_envs.py), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (BF16 LoRA SFT/DPO jobs, FP8 vLLM evals, model and dataset hosting)."
+  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (100 offline-Docker 4-stage verified multi-site Java/C++/Rust/TypeScript/Go/Python executable RL environments via guardian/synthesize_nebius_envs.py), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (BF16 LoRA SFT/DPO jobs, FP8 vLLM evals, model and dataset hosting)."
   url: ""
   video: ""
 
