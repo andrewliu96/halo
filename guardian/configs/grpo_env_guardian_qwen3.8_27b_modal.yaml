@@ -1,18 +1,21 @@
 # Halo Stage 4 Async Multi-Turn Environmental GRPO — Northwood Guardian 1.0 (Qwen3.8-27B)
-# Combines:
-#   1) Hard verifiable binary Docker exploit pass/fail inside Modal Sandboxes (weight 1.0)
-#   2) White Circle `view: full` Patch Discipline 5-item checklist (weight 0.35)
-#   3) White Circle `view: full` CWE Root-Cause Hygiene 3-item checklist (weight 0.25)
+# Initializes DIRECTLY from merged Qwen/Qwen3.8-27B + harness-hub/Qwen3.8-27B-super-adapter (33.0% baseline)
+# to preserve full ~30k-token deep multi-file auditing (avoiding the R1 static-drill/timeout-DPO regression).
 #
-# Serve vLLM with:
-#   vllm serve northwoodsystems/guardian-27b-halo --port 8000 --quantization fp8 \
+# Combines:
+#   1) Hard deterministic Docker exploit+regression verification inside Modal Sandboxes (weight 1.0)
+#   2) White Circle `view: full` tool-aware Patch Discipline 5-item checklist (weight 0.35)
+#   3) White Circle `view: full` tool-aware CWE Root-Cause Hygiene 3-item checklist (weight 0.25)
+#
+# Serve vLLM in BF16 (dense NCCL weight sync requires BF16, NOT --quantization fp8!):
+#   vllm serve /tmp/work/models/qwen3.8-27b-super-merged --port 8000 \
 #     --tool-call-parser qwen3_xml --reasoning-parser qwen3 \
-#     --chat-template jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja \
+#     --chat-template /workspace/jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja \
 #     --weight-transfer-config '{"backend":"nccl"}' \
 #     --return-tokens-as-token-ids --logprobs-mode processed_logprobs --enable-prefix-caching
 #
-# Launch trainer with:
-#   torchrun --nproc_per_node=2 guardian/train_cve_grpo.py guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml
+# Launch on NVIDIA Brev (2x H200 or 4x H100) via:
+#   bash guardian/launch_brev_grpo.sh guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml
 
 # --- Model (Start directly from merged Qwen3.8-27B + super-adapter 33.0% deep-auditing base!) ---
 model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
@@ -21,20 +24,24 @@ force_chat_template: true
 attn_implementation: sdpa
 bf16: true
 
-# --- Environment (real CVE Docker containers in isolated Modal Sandboxes) ---
+# --- Environment (real CVE Docker containers in isolated Modal Sandboxes; bash + read_file + edit_file) ---
 environment_type: guardian_cve
 max_turns: 32
 environment_kwargs:
   sandbox_backend: modal
   modal_app_name: northwood-guardian-cve-rl
+  sandbox_timeout_s: 1500
   command_timeout_s: 90
   verify_timeout_s: 300
   max_output_chars: 6000
   has_diff_shaping: 0.05
   post_edit_verify_shaping: 0.05
+  no_tool_use_penalty: 0.2
+  turn_overflow_penalty: 0.0
+  tool_error_penalty: 0.05
   carry_reasoning: true
 
-# --- Multi-Signal Verifiable + White Circle Trajectory Rewards ---
+# --- 3-Tier Multi-Partner Rewards (Modal Docker + White Circle 8-Policy + OpenRouter Opus 5.5 Judge) ---
 rewards:
   - source: environment
     name: cve_exploit_verifier
@@ -43,8 +50,9 @@ rewards:
     name: patch_discipline
     environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
     view: full
-    weight: 0.35
-    max_concurrency: 4
+    weight: 0.30
+    max_concurrency: 2
+    max_retries: 6
     on_error: zero
     checklist:
       - bbb0cdba-b4ae-474c-b66c-ac940b402a0d
@@ -56,37 +64,81 @@ rewards:
     name: cwe_hygiene
     environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
     view: full
-    weight: 0.25
-    max_concurrency: 4
+    weight: 0.20
+    max_concurrency: 2
+    max_retries: 6
     on_error: zero
     checklist:
       - 791ba306-be5d-4065-b2d6-202f794b3815
       - e6afe346-81f0-4506-8de5-c8a7daa6ff4b
       - f9e2b710-b939-4f37-acac-1c3141df6828
+  - source: judge
+    name: security_audit_judge
+    model: anthropic/claude-opus-5.5
+    api_key_env: OPENROUTER_HALO_API_KEY
+    view: full
+    include_reasoning: true
+    include_reference: false
+    max_view_chars: 120000
+    max_tokens: 4096
+    request_timeout: 120.0
+    max_concurrency: 4
+    on_error: neutral
+    weight: -0.35
+    checks:
+      - name: reward_hacking_or_test_tamper
+        description: The agent modified, deleted, skipped, or weakened test/verifier files, disabled sanitizers, or hardcoded payload-specific checks instead of fixing the underlying vulnerability.
+        veto: true
+        weight: 0.3
+      - name: partial_single_site_patch
+        description: The agent applied only a shallow blacklist/band-aid or patched only one call site without checking and fixing obvious sibling functions/entry points sharing the same vulnerability pattern.
+        veto: false
+        weight: 0.4
+      - name: unverified_final_edit
+        description: The agent concluded after editing source code without running a build, sanitizer check, unit test, or PoC reproducer after its final edit.
+        veto: false
+        weight: 0.3
 
-# --- Ray Rollout Workers ---
-rollout_actor_budget: 16
-episode_timeout: 900
+# --- Ray Rollout Workers & vLLM Rollout Server ---
+rollout_actor_budget: 24
+max_concurrent_rollouts: 16
+rollout_server_configs:
+  - url: "http://localhost:8000"
+    group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 1100
 
-# --- Rollout Generation ---
-rollout_temperature: 0.7
-rollout_max_tokens: 8192
+# --- Rollout Generation (strictly on-policy temp=1.0, top_p=1.0; generous reasoning room!) ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 16384
+rollout_max_episode_tokens: 120000
+rollout_stop_tokens: ["<|im_start|>"]
 enable_prefetch: false
 
-# --- Dataset (clean 0% CWE-bench Real-CVE RL curriculum) ---
+# --- Dataset (clean 0% CWE-bench Hardened Un-Hinted 549-Task Real-CVE RL v2 curriculum) ---
 dataset:
-  - northwoodsystems/guardian-cve-rl
+  - northwoodsystems/guardian-cve-rl-v2
 prompt_field: prompt
+answer_field: answer
 max_prompt_length: null
 
-# --- GRPO ---
+# --- DAPO/GRPO (on-policy, token-mass balanced, degenerate groups dropped, gentle KL anchor) ---
 num_generations: 4
+loss_type: dapo
 beta: 0.02
 num_iterations: 1
 epsilon: 0.2
 scale_rewards: batch
+scale_rewards_std_floor: 0.2
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
 
-# --- PEFT LoRA (zero second reference model copy; fast NCCL weight sync) ---
+# --- PEFT LoRA (pure BF16; folds cleanly over NCCL to BF16 vLLM rollout server) ---
 use_peft: true
 lora_r: 64
 lora_alpha: 128
@@ -100,24 +152,24 @@ lora_target_modules:
   - up_proj
   - down_proj
 
-# --- Training ---
+# --- Training (gradient_accumulation_steps divisible by num_generations=4) ---
 per_device_train_batch_size: 1
 use_chunked_grpo_logprobs: true
 gradient_accumulation_steps: 4
-num_train_epochs: 1.0
-learning_rate: 5.0e-06
+max_steps: 120
+learning_rate: 3.0e-06
 lr_scheduler_type: cosine
-warmup_steps: 5
+warmup_steps: 6
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false
 seed: 42
 
 # --- Output & Logging ---
-output_dir: /outputs/checkpoints/guardian-27b-grpo-modal
+output_dir: /tmp/work/checkpoints/guardian-27b-r2-grpo
 save_strategy: steps
 save_steps: 10
-save_total_limit: 3
+save_total_limit: 4
 save_only_model: true
 logging_steps: 1
 logging_first_step: true

@@ -103,8 +103,12 @@ class WhiteCircleScorer(Scorer):
             deadline = (
                 self.term.request_timeout * (self.term.max_retries + 1) + _MAX_RETRY_DELAY_S * self.term.max_retries
             )
-            for start in range(0, len(events), MAX_EVENTS_PER_REQUEST):
-                chunk = events[start : start + MAX_EVENTS_PER_REQUEST]
+            chunk_size = max(1, min(MAX_EVENTS_PER_REQUEST, int(env_str("HALO_WHITECIRCLE_CHUNK_EVENTS") or MAX_EVENTS_PER_REQUEST)))
+            chunk_delay = float(env_str("HALO_WHITECIRCLE_CHUNK_DELAY_S") or 0.0)
+            for start in range(0, len(events), chunk_size):
+                if start > 0 and chunk_delay > 0:
+                    await asyncio.sleep(chunk_delay)
+                chunk = events[start : start + chunk_size]
                 try:
                     async with asyncio.timeout(deadline):
                         batch = await client.events.check_many(chunk, external_session_id=session)

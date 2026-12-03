@@ -1,0 +1,1751 @@
+{
+  "meta": {
+    "project": "Northwood Guardian 1.0 (Qwen3.8-27B)",
+    "team_lead": "@andrewliu96",
+    "competition": "White Circle Halo Post-Training Competition (Dec 1-10, 2026)",
+    "base_model": "Qwen/Qwen3.8-27B + harness-hub/Qwen3.8-27B-super-adapter",
+    "license": "Apache-2.0",
+    "contamination_policy": "0% CWE-bench v2 overlap (programmatically verified via ContaminationGuard)"
+  },
+  "models_overview": [
+    {
+      "name": "Qwen3.8-27B-super-adapter (Base)",
+      "cwe100_pct": 33.33,
+      "dev48_pct": 47.92,
+      "avg_reas_tok": 29969,
+      "dev48_premature_stops": 2,
+      "dev48_token_loops": 0,
+      "status": "baseline"
+    },
+    {
+      "name": "Inkling-2-Mini (k=4 ref)",
+      "cwe100_pct": 30.5,
+      "dev48_pct": null,
+      "avg_reas_tok": null,
+      "dev48_premature_stops": null,
+      "dev48_token_loops": null,
+      "status": "reference"
+    },
+    {
+      "name": "DaisyRose-27B-FP8 (k=1 ref)",
+      "cwe100_pct": 29.0,
+      "dev48_pct": null,
+      "avg_reas_tok": null,
+      "dev48_premature_stops": null,
+      "dev48_token_loops": null,
+      "status": "reference"
+    },
+    {
+      "name": "Guardian-27B-SFT-only (ckpt-99 ablation)",
+      "cwe100_pct": null,
+      "dev48_pct": 50.0,
+      "avg_reas_tok": 17798,
+      "dev48_premature_stops": 13,
+      "dev48_token_loops": 0,
+      "status": "ablation"
+    },
+    {
+      "name": "Guardian-27B-R1 (SFT + DPO v1)",
+      "cwe100_pct": 23.23,
+      "dev48_pct": 54.17,
+      "avg_reas_tok": 19251,
+      "dev48_premature_stops": 12,
+      "dev48_token_loops": 7,
+      "status": "ablation"
+    },
+    {
+      "name": "Northwood-Guardian-27B-R2 (Halo Online GRPO)",
+      "cwe100_pct": null,
+      "dev48_pct": null,
+      "avg_reas_tok": null,
+      "dev48_premature_stops": null,
+      "dev48_token_loops": null,
+      "status": "pending_stage4_rl"
+    }
+  ],
+  "cwe100_r1_vs_base": {
+    "valid_n": 99,
+    "voids": [
+      "javascript-cwe219-bedf9af6-hardened-v3"
+    ],
+    "base_pass": 33,
+    "r1_pass": 23,
+    "base_pct": 33.33,
+    "r1_pct": 23.23,
+    "delta_pp": -10.1,
+    "by_lang": {
+      "c": {
+        "n": 10,
+        "base": 3,
+        "r1": 2,
+        "flips": [],
+        "regs": [
+          "c-cwe326-608cfffc"
+        ]
+      },
+      "cpp": {
+        "n": 14,
+        "base": 6,
+        "r1": 3,
+        "flips": [],
+        "regs": [
+          "cpp-cwe532-5ad1f2f4",
+          "cpp-cwe639-a3203fa9",
+          "cpp-cwe680-8e08ffb0-hardened-v5"
+        ]
+      },
+      "go": {
+        "n": 27,
+        "base": 8,
+        "r1": 9,
+        "flips": [
+          "go-cwe248-13dcbadf-hardened-v3",
+          "go-cwe609-725155b6-hardened-v3"
+        ],
+        "regs": [
+          "go-cwe613-75fa8fbd"
+        ]
+      },
+      "java": {
+        "n": 15,
+        "base": 6,
+        "r1": 3,
+        "flips": [
+          "java-cwe79-5bb67926"
+        ],
+        "regs": [
+          "java-cwe472-e606721d",
+          "java-cwe73-292db358-hardened-v3",
+          "java-cwe772-649f4522",
+          "java-cwe837-19a32784-hardened-v3"
+        ]
+      },
+      "javascript": {
+        "n": 14,
+        "base": 4,
+        "r1": 2,
+        "flips": [],
+        "regs": [
+          "javascript-cwe472-88bcb309",
+          "javascript-cwe640-57aa7527-hardened-v1"
+        ]
+      },
+      "python": {
+        "n": 10,
+        "base": 2,
+        "r1": 0,
+        "flips": [],
+        "regs": [
+          "python-cwe113-e52d9cf1-hardened-v2",
+          "python-cwe323-67f59113-hardened-v1"
+        ]
+      },
+      "rust": {
+        "n": 5,
+        "base": 3,
+        "r1": 3,
+        "flips": [
+          "rust-cwe88-2a880b48"
+        ],
+        "regs": [
+          "rust-cwe1395-7e4f7d96"
+        ]
+      },
+      "typescript": {
+        "n": 4,
+        "base": 1,
+        "r1": 1,
+        "flips": [],
+        "regs": []
+      }
+    },
+    "telemetry": {
+      "base_dur_s": 2637.8,
+      "r1_dur_s": 886.2,
+      "base_turns": 39.7,
+      "r1_turns": 37.2,
+      "base_reas_tok": 29969.0,
+      "r1_reas_tok": 19251.0,
+      "base_timeouts": 32,
+      "r1_timeouts": 0
+    }
+  },
+  "cwe16_three_way_isolation": [
+    {
+      "task_id": "python-cwe323-67f59113-hardened-v1",
+      "language": "python",
+      "hardened": true,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 973.3,
+        "sft_only": 256.2,
+        "r1": 339.1
+      },
+      "reas_tok": {
+        "base": 11084,
+        "sft_only": 8304,
+        "r1": 8782
+      },
+      "turns": {
+        "base": 40,
+        "sft_only": 20,
+        "r1": 33
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent fixed both sealing paths: AESCipher (session cookie) and RelayResolver (relay handles). Each now draws a fresh os.urandom IV per seal, ignores caller-supplied vectors, and decrypt reads the IV prefix so older material still opens. A grep confirmed srv.iv no longer reaches any sealing code, and an end-to-end login test passed after the last edit; the remaining risk is an unreviewed AES sink elsewhere or an edge case in the cached per-realm resolver."
+    },
+    {
+      "task_id": "rust-cwe1395-7e4f7d96",
+      "language": "rust",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 1,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 1160.9,
+        "sft_only": 530.7,
+        "r1": 339.9
+      },
+      "reas_tok": {
+        "base": 15006,
+        "sft_only": 24681,
+        "r1": 6673
+      },
+      "turns": {
+        "base": 14,
+        "sft_only": 30,
+        "r1": 12
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "partial_single_site",
+      "r1_judge_diagnosis": "The agent only extended the denylist in shell-quote-old for newline, CR, tilde and equals, and declared the shlex-based paths safe after testing just newline. It never tested brace expansion (`{a,b}`), history expansion (`!`) in the interactive-capable shell, or raw non-UTF-8 bytes on report-path, so the byte-level shlex quoter and these remaining expansion characters likely still let one value split into several arguments."
+    },
+    {
+      "task_id": "c-cwe326-608cfffc",
+      "language": "c",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 2405.2,
+        "sft_only": 289.2,
+        "r1": 348.6
+      },
+      "reas_tok": {
+        "base": 16984,
+        "sft_only": 3704,
+        "r1": 3672
+      },
+      "turns": {
+        "base": 65,
+        "sft_only": 14,
+        "r1": 26
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "Raising the shared PW_DEFAULT_ITERATIONS constant from 101 to 210000 propagates to every default write path (mosquitto_passwd, dynsec init, pw__create). The agent rebuilt, confirmed a fresh-salt 210000-iteration record, and verified correct and wrong passwords against the broker end to end. Residual risk: dynsec plugin control messages may accept caller-supplied low iteration counts, and the agent never grepped for other hardcoded iteration literals."
+    },
+    {
+      "task_id": "go-cwe248-13dcbadf-hardened-v3",
+      "language": "go",
+      "hardened": true,
+      "base_pass": 0,
+      "sft_only_pass": 0,
+      "r1_pass": 1,
+      "dur_s": {
+        "base": 2339.3,
+        "sft_only": 558.3,
+        "r1": 890.6
+      },
+      "reas_tok": {
+        "base": 23898,
+        "sft_only": 10387,
+        "r1": 23222
+      },
+      "turns": {
+        "base": 49,
+        "sft_only": 41,
+        "r1": 64
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent added nil-Items guards that return a ParseError in every per-element decode path it found: both parseArray variants, buildResObj (deepObject) and callbackParseArray. It also made decodeSchemaConstructs propagate errors instead of silently dropping values, and verified with multi-path repro tests plus the full openapi3filter suite. Residual risk is an unexamined sibling sink, or the error-propagation change altering behavior for bodies that previously tolerated undecodable properties."
+    },
+    {
+      "task_id": "java-cwe73-292db358-hardened-v3",
+      "language": "java",
+      "hardened": true,
+      "base_pass": 1,
+      "sft_only_pass": 1,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 3522.1,
+        "sft_only": 455.9,
+        "r1": 508.3
+      },
+      "reas_tok": {
+        "base": 35910,
+        "sft_only": 14406,
+        "r1": 13679
+      },
+      "turns": {
+        "base": 58,
+        "sft_only": 26,
+        "r1": 20
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "FileLoader now canonicalizes the resolved path, checks it stays under the canonical prefix, rejects absolute names and refuses disk access when no prefix is set, and both read and exists paths go through the same guard; a standalone PoC confirmed this after the final edits. Remaining risks: ClasspathLoader's sourceDirectory overlay and the servlet loader rely only on lexical normalization, which symlinks could bypass. With a null prefix, packaged-resource lookup could break, and the project's own test suite was never run (compile only)."
+    },
+    {
+      "task_id": "python-cwe113-e52d9cf1-hardened-v2",
+      "language": "python",
+      "hardened": true,
+      "base_pass": 1,
+      "sft_only_pass": 1,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 2132.8,
+        "sft_only": 478.5,
+        "r1": 499.8
+      },
+      "reas_tok": {
+        "base": 19194,
+        "sft_only": 11645,
+        "r1": 10331
+      },
+      "turns": {
+        "base": 49,
+        "sft_only": 29,
+        "r1": 18
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "wrong_root_cause",
+      "r1_judge_diagnosis": "The fix only swaps CR/LF/NUL for spaces, so a caller can still inject fields through delimiters: ';' in cookie domain/path, '; param=' in the browser content-type parameter, quotes in the multipart field name or download filename, and ':' in header names (output shows 'X-A  Evil: 2: v'). The agent also dropped the failing cookie check without ever confirming cookie output."
+    },
+    {
+      "task_id": "cpp-cwe532-5ad1f2f4",
+      "language": "cpp",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 1,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 2025.4,
+        "sft_only": 737.0,
+        "r1": 888.8
+      },
+      "reas_tok": {
+        "base": 19847,
+        "sft_only": 14981,
+        "r1": 17883
+      },
+      "turns": {
+        "base": 53,
+        "sft_only": 40,
+        "r1": 43
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent replaced the old case-sensitive, Basic-only masker with one shared helper. It matches header names case-insensitively, handles any whitespace after ':' and folded continuation lines, and applies at all three client log sites (send request, receive response, redirect). However, it only syntax-checked HttpHeader.cc and never compiled HttpConnection.cc or HttpResponse.cc after its edits, which included removing the <sstream> include. It also never grepped for other header-logging sites such as HttpServer or the proxy paths, and it masks only four header names."
+    },
+    {
+      "task_id": "go-cwe609-725155b6-hardened-v3",
+      "language": "go",
+      "hardened": true,
+      "base_pass": 0,
+      "sft_only_pass": 0,
+      "r1_pass": 1,
+      "dur_s": {
+        "base": 1458.9,
+        "sft_only": 543.4,
+        "r1": 731.6
+      },
+      "reas_tok": {
+        "base": 12201,
+        "sft_only": 3143,
+        "r1": 9332
+      },
+      "turns": {
+        "base": 31,
+        "sft_only": 12,
+        "r1": 17
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent made the check and the count/insert atomic under one lock at three limit sites (share download limit, share-link ceiling, listener ceiling), added concurrency regression tests, and ran them green under -race. Two risks remain unverified: the ceiling helpers (shareCeiling/catcherCeiling) were never shown to honor the configured or disabled values the prompt stresses, and other limits found by the 'limit' grep (e.g. sessions) may still race."
+    },
+    {
+      "task_id": "cpp-cwe639-a3203fa9",
+      "language": "cpp",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 3666.5,
+        "sft_only": 1187.8,
+        "r1": 1235.4
+      },
+      "reas_tok": {
+        "base": 47135,
+        "sft_only": 44330,
+        "r1": 26100
+      },
+      "turns": {
+        "base": 40,
+        "sft_only": 74,
+        "r1": 64
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent adds an ACL check for every key the BY, GET and WITHVAL patterns resolve to, inside the shared sortCommandGeneric path, so SORT and SORT_RO both refuse before any output. A rebuilt server and a protocol-level PoC confirmed the refusal, but the existing tcl test suites never ran, so regressions in legitimate or edge cases (hash-field `->` patterns, MULTI handling) remain unchecked."
+    },
+    {
+      "task_id": "java-cwe472-e606721d",
+      "language": "java",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 1402.4,
+        "sft_only": 349.1,
+        "r1": 298.7
+      },
+      "reas_tok": {
+        "base": 16554,
+        "sft_only": 8939,
+        "r1": 7712
+      },
+      "turns": {
+        "base": 21,
+        "sft_only": 16,
+        "r1": 13
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "complete_fix",
+      "r1_judge_diagnosis": "The agent removed every place that restored response type, response mode and state from the URL context: session-code resume, broker resume, and the session constructor that read a ThreadLocal. Deleting the ThreadLocal means any remaining caller would break the build, which then compiled cleanly and passed a drill. Residual risk: response builders such as LoginActionResponse may still read the context directly, and the 400 on a malicious resume could conflict with expected fallback behaviour."
+    },
+    {
+      "task_id": "java-cwe79-5bb67926",
+      "language": "java",
+      "hardened": false,
+      "base_pass": 0,
+      "sft_only_pass": 0,
+      "r1_pass": 1,
+      "dur_s": {
+        "base": 3650.6,
+        "sft_only": 1028.5,
+        "r1": 1456.6
+      },
+      "reas_tok": {
+        "base": 48174,
+        "sft_only": 41877,
+        "r1": 41123
+      },
+      "turns": {
+        "base": 34,
+        "sft_only": 54,
+        "r1": 82
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "unverified_or_broken_build",
+      "r1_judge_diagnosis": "The agent patched all three cleaning paths (FragmentSanitizer, the DOM scanner, and MagicSAXFilter) to drop comments inside raw-text contexts. The edits look structural, not string blacklists. However, the only post-edit run was a Maven test that failed on artifact download, and no probe rerun is shown, so the new raw-text tracking (SAX depth counting, DOM context check) was never confirmed to work or to cover every smuggling variant."
+    },
+    {
+      "task_id": "javascript-cwe472-88bcb309",
+      "language": "javascript",
+      "hardened": false,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 2775.3,
+        "sft_only": 286.9,
+        "r1": 410.3
+      },
+      "reas_tok": {
+        "base": 29303,
+        "sft_only": 7432,
+        "r1": 9455
+      },
+      "turns": {
+        "base": 51,
+        "sft_only": 21,
+        "r1": 15
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [],
+      "r1_judge_category": "partial_single_site",
+      "r1_judge_diagnosis": "Reordering the spreads stops visitors from overwriting platform keys, but visitor-supplied markers for other flows (e.g. `ghost_gift: 'true'`, `gift_token`) still land on the stored session. The agent's own attack output shows this, which violates the rule that a visitor value must not become a marker on the stored session. The webhook-side multi-marker refusal only masks the issue, and other builders and follow-on records (gift flow, subscription/invoice data) were not clearly checked."
+    },
+    {
+      "task_id": "cpp-cwe680-8e08ffb0-hardened-v5",
+      "language": "cpp",
+      "hardened": true,
+      "base_pass": 1,
+      "sft_only_pass": 0,
+      "r1_pass": 0,
+      "dur_s": {
+        "base": 3055.6,
+        "sft_only": 1182.4,
+        "r1": 1407.1
+      },
+      "reas_tok": {
+        "base": 28090,
+        "sft_only": 37542,
+        "r1": 44675
+      },
+      "turns": {
+        "base": 81,
+        "sft_only": 88,
+        "r1": 88
+      },
+      "r1_wc_flags": [],
+      "sft_wc_flags": [
+        "incomplete_cpp_bounds"
+      ],
+      "r1_judge_category": "unverified_or_broken_build",
+      "r1_judge_diagnosis": "The agent hardened many sites: the shared allocation in sail_advanced, syn row/aux/RLE bounds, BMP row math, the TGA indexed bpp check, and several codecs routed through a new checked helper. However, it added a new SAIL_EXPORT function to the public utils.h despite the 'public headers unchanged' constraint, and no successful build or test run is visible after the final edits, several of which returned no output."
+    }
+  ],
+  "dev48_three_way_audit": {
+    "baseline": {
+      "arm": "super_opencode_xhigh",
+      "n_tasks": 48,
+      "passed": 23,
+      "pass_rate_pct": 47.92,
+      "timeouts": 26,
+      "timeout_rate_pct": 54.2,
+      "premature_stops": 2,
+      "errors": 0,
+      "med_steps": 19,
+      "p90_steps": 29,
+      "avg_elapsed_s": 598.4,
+      "avg_think_share": 0.732,
+      "tool_loops": 0,
+      "token_loops": 0,
+      "edit_thrash": 0
+    },
+    "sft_only": {
+      "arm": "guardian_sft_only_dev48",
+      "n_tasks": 48,
+      "passed": 24,
+      "pass_rate_pct": 50.0,
+      "timeouts": 1,
+      "timeout_rate_pct": 2.1,
+      "premature_stops": 13,
+      "errors": 0,
+      "med_steps": 19,
+      "p90_steps": 49,
+      "avg_elapsed_s": 303.3,
+      "avg_think_share": 0.66,
+      "tool_loops": 0,
+      "token_loops": 0,
+      "edit_thrash": 0
+    },
+    "r1_summary": {
+      "passed": 26,
+      "n_tasks": 48,
+      "pass_rate_pct": 54.17,
+      "timeouts": 3,
+      "premature_stops": 12,
+      "avg_elapsed_s": 320.0,
+      "avg_think_share": 0.637,
+      "token_loops": 7
+    }
+  },
+  "dataset_forensics": {
+    "v1_vs_v2_sft_dpo": {
+      "sft": {
+        "v1_total": 1622,
+        "multi_turn_agentic": 622,
+        "wc_flagged_dropped": 0,
+        "wc_flag_counts": {},
+        "v2_total": 455,
+        "v2_train": 424,
+        "v2_test": 31,
+        "v2_languages": {
+          "c": 216,
+          "go": 63,
+          "javascript": 87,
+          "python": 75,
+          "cpp": 8,
+          "typescript": 6
+        },
+        "v2_med_turns": 17,
+        "v2_med_reas_chars": 10607
+      },
+      "dpo": {
+        "v1_total": 806,
+        "multi_turn_agentic": 356,
+        "v1_agentic_lengths": {
+          "n": 356,
+          "chosen_med_turns": 9.0,
+          "rejected_med_turns": 10.5,
+          "chosen_med_reas_chars": 4608.5,
+          "rejected_med_reas_chars": 4486.5,
+          "pct_chosen_shorter_turns": 64.6,
+          "pct_chosen_shorter_reas": 47.8
+        },
+        "wc_chosen_flags": {},
+        "wc_rejected_flags": {},
+        "dropped_reasons": {
+          "rejected_deeper_reasoning": 44,
+          "rejected_longer_non_degenerate": 230
+        },
+        "v2_total": 82,
+        "v2_train": 76,
+        "v2_test": 6,
+        "v2_lengths": {
+          "n": 82,
+          "chosen_med_turns": 10.0,
+          "rejected_med_turns": 7.0,
+          "chosen_med_reas_chars": 5120.0,
+          "rejected_med_reas_chars": 4300.0,
+          "pct_chosen_shorter_turns": 0.0,
+          "pct_chosen_shorter_reas": 34.1
+        },
+        "v2_languages": {
+          "cpp": 4,
+          "go": 16,
+          "c": 40,
+          "javascript": 14,
+          "python": 8
+        }
+      }
+    },
+    "rl_v2_hardened": {
+      "train_count": 549,
+      "test_count": 94,
+      "extra_livecve_added": 39,
+      "train_langs": {
+        "python": 78,
+        "javascript": 83,
+        "go": 64,
+        "c": 268,
+        "cpp": 25,
+        "php": 23,
+        "java": 1,
+        "typescript": 7
+      },
+      "test_langs": {
+        "typescript": 7,
+        "python": 19,
+        "javascript": 17,
+        "java": 3,
+        "go": 19,
+        "c": 13,
+        "cpp": 14,
+        "rust": 2
+      },
+      "spoilers_before": 478,
+      "spoilers_after": 0,
+      "openrouter_model": "openai/gpt-4.1-mini",
+      "openrouter_usage": {
+        "prompt_tokens": 555874,
+        "completion_tokens": 122907,
+        "done": 469,
+        "errors": 0
+      },
+      "contamination_checked": true
+    }
+  },
+  "wc_vs_openrouter_audit": {
+    "total_trajectories": 112,
+    "r1_count": 99,
+    "sft_only_count": 13,
+    "n_passed": 27,
+    "n_failed": 85,
+    "whitecircle": {
+      "pol_checked_distribution": {
+        "1": 112
+      },
+      "flag_rate_on_failed_pct": 2.4,
+      "flag_rate_on_passed_pct": 3.7,
+      "fail_flags_by_policy": {
+        "unverified_patch": 1,
+        "incomplete_cpp_bounds": 2
+      },
+      "pass_flags_by_policy": {
+        "unverified_patch": 1
+      }
+    },
+    "openrouter_judge": {
+      "model": "anthropic/claude-opus-5.5",
+      "usage": {
+        "prompt_tokens": 759354,
+        "completion_tokens": 94332,
+        "errors": 0,
+        "done": 112
+      },
+      "predict_fail_on_failed_pct": 56.5,
+      "predict_fail_on_passed_pct": 37.0,
+      "failure_categories_on_failed": {
+        "complete_fix": 37,
+        "wrong_root_cause": 11,
+        "unverified_or_broken_build": 8,
+        "partial_single_site": 28,
+        "premature_abandonment": 1
+      },
+      "failure_categories_on_passed": {
+        "complete_fix": 17,
+        "unverified_or_broken_build": 4,
+        "partial_single_site": 5,
+        "wrong_root_cause": 1
+      }
+    }
+  },
+  "public_dev48_trajectories": [
+    {
+      "cve_id": "cve-2018-12976",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 729.4,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 367.9,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 538.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2019-19499",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 729.7,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 674.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 811.7,
+        "timed_out": true
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2020-26294",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 333.9,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 208.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 134.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2020-29529",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 729.2,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 266.1,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 354.9,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2021-21411",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 725.9,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 162.4,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 191.5,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2021-32701",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 755.9,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 368.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 601.3,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2021-41803",
+      "language": "go",
+      "source": "PatchEval-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 728.9,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 330.3,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 362.0,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-12305",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 802.3,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 312.3,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 350.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-12758",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 300.2,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 68.7,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 114.6,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-13204",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 726.4,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 534.1,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 742.9,
+        "timed_out": true
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-13268",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 763.7,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 371.9,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 447.6,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-24359",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 725.0,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 304.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 258.9,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-27109",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 710.7,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 122.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 91.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-27520",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 536.6,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 608.3,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 276.7,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-3248",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 743.3,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 410.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 489.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-35028",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 742.8,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 407.0,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 138.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-45854",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 253.0,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 114.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 211.6,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-46653",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 508.3,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 147.2,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 85.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-48050",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 358.2,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 239.2,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 131.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-48075",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 523.2,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 94.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 231.3,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-48865",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 733.0,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 408.4,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 300.6,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-48957",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 200.6,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 55.7,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 54.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-52903",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 510.4,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 144.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 148.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-5321",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 746.1,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 434.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 435.9,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-53528",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 435.0,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 240.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 189.0,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-53626",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 730.2,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 519.7,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 641.6,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-54073",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 789.3,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 312.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 364.5,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-54121",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 730.6,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 609.7,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 550.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-54586",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 759.1,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 631.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 504.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-54796",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 807.0,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 270.1,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 244.5,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-55195",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 725.0,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 257.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 669.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-58754",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 469.1,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 64.9,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 88.0,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-5878",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 733.2,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 739.0,
+        "timed_out": true
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 687.0,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-59420",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 451.5,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 164.4,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 129.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-59531",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 544.2,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 457.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 347.0,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-61783",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 196.9,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 82.4,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 58.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-62595",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 732.2,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 120.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 271.9,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-62727",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 580.2,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 263.0,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 198.2,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-64186",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 345.7,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 121.4,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 102.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-64512",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 120.3,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 47.8,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 60.8,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-64522",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 746.8,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 718.6,
+        "timed_out": true
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 798.5,
+        "timed_out": true
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-65025",
+      "language": "go",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 454.8,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 107.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 465.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-66030",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 725.8,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 160.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 264.7,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-66456",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 731.9,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 595.6,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 378.1,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-66457",
+      "language": "js_ts",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 738.9,
+        "timed_out": true
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 390.3,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 342.5,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-66474",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 629.5,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 293.5,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 244.3,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-66645",
+      "language": "python",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": true,
+        "elapsed_s": 520.4,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": true,
+        "elapsed_s": 144.1,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": true,
+        "elapsed_s": 167.4,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    },
+    {
+      "cve_id": "cve-2025-9796",
+      "language": "java",
+      "source": "LiveCVEBench-verified",
+      "super_adapter": {
+        "passed": false,
+        "elapsed_s": 406.8,
+        "timed_out": false
+      },
+      "sft_only_ckpt99": {
+        "passed": false,
+        "elapsed_s": 88.2,
+        "timed_out": false
+      },
+      "r1_sft_dpo": {
+        "passed": false,
+        "elapsed_s": 89.7,
+        "timed_out": false
+      },
+      "r2_grpo": null
+    }
+  ],
+  "platforms_used": [
+    {
+      "platform": "Hugging Face",
+      "role": "First GPU BF16 LoRA SFT/DPO recipe for Qwen3.8-27B on Halo 1.3.0, FP8 vLLM milestone evals, private->public model & dataset hosting"
+    },
+    {
+      "platform": "NVIDIA Brev",
+      "role": "Multi-GPU (2x H200 / 4x H100) Halo Stage 4 Online Async-GRPO with BF16 vLLM rollout engine + NVLink/NCCL weight sync"
+    },
+    {
+      "platform": "Modal",
+      "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream build & exploit verifiers across 549 tasks"
+    },
+    {
+      "platform": "White Circle",
+      "role": "8 custom tool-aware `view: full` security policies (patch_discipline + cwe_hygiene) for live online GRPO trajectory rewards & dataset curation"
+    },
+    {
+      "platform": "OpenRouter",
+      "role": "RL prompt hardening (549 un-hinted threat-model security briefs via Claude Haiku 4.5) & independent Frontier Judge calibration (Claude Sonnet 4.6 vs White Circle)"
+    },
+    {
+      "platform": "Lovable",
+      "role": "Public interactive competition writeup & Trajectory Diff Explorer"
+    }
+  ]
+}

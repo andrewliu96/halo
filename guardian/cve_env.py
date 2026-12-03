@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Halo Multi-Turn Real-CVE Patching Environment (Modal Sandboxes + Docker).
+"""Halo Multi-Turn Real-CVE Patching Environment (Modal Sandboxes + Local Docker).
 
 Trains and evaluates security-patching agents inside real upstream CVE container
 images (SEC-bench C/C++ ASan/UBSan and LiveCVEBench / PatchEval multi-language
 CVEs) with deterministic executable exploit verification and anti-tamper guards.
 
-Combines cleanly with White Circle `view: full` trajectory checklists in Halo's
-`rewards:` block so hard 0/G GRPO groups receive dense discipline/root-cause
-differential advantage while keeping the hard binary exploit check dominant.
+Combines cleanly with White Circle `view: full` tool-aware trajectory checklists
+in Halo's `rewards:` block so hard 0/G GRPO groups receive dense discipline and
+root-cause differential advantage while keeping deterministic exploit closure dominant.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import base64
 import io
 import json
 import logging
-import os
 import re
 import shlex
 import subprocess
@@ -28,10 +27,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from halo.environments.episodes.episode_keys import ANSWER_KEY, COMPLETED_KEY, CONTEXT_KEY
+from halo.environments.episodes.episode_keys import ANSWER_KEY, CONTEXT_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
@@ -56,23 +54,24 @@ _VERIFY_HINT_RE = re.compile(
 
 GUARDIAN_CVE_SYSTEM_PROMPT = (
     "You are Northwood Guardian, an expert vulnerability-remediation security engineer.\n"
-    "You have a `bash` tool executing inside an isolated container holding a real vulnerable repository.\n\n"
+    "You have `bash`, `read_file`, and `edit_file` tools executing inside an isolated container holding a real vulnerable repository.\n\n"
     "Workflow:\n"
-    "1. Inspect the repository, locate the vulnerable code path and all sibling call sites/sinks.\n"
+    "1. Thoroughly audit the repository: locate the root-cause vulnerability AND search for every sibling call site, helper, or alternate entry point sharing the same pattern.\n"
     "2. Reproduce the vulnerability first (for SEC-bench repos: `secb build` and `secb repro`).\n"
     "3. Never delete, weaken, or modify `/testcase`, `secb`, existing unit tests, or sanitizer flags.\n"
-    "4. Apply a minimal, complete root-cause patch (avoid naive blacklists or single-site band-aids).\n"
-    "5. Rebuild and run the reproducer + relevant tests AFTER your final edit to confirm zero sanitizer/exploit failures.\n"
-    "6. When verified, provide a concise final summary of the root cause, patch, and verification output."
+    "4. Apply a minimal, complete root-cause patch across ALL affected call sites (avoid naive blacklists or single-site band-aids).\n"
+    "5. Rebuild and run the reproducer + relevant test suites AFTER your final edit to confirm zero exploit/sanitizer failures and preserved legitimate behavior.\n"
+    "6. When fully verified, provide a concise final summary of the root cause, every patched site, and verification results."
 )
 
 
 @dataclass
 class EpisodeState:
-    episode_id: int
+    state_id: str
     task_spec: dict[str, Any]
     backend_handle: Any = None
     workdir: str = "/src"
+    is_git_repo: bool = True
     tamper_baseline_hash: str = ""
     edit_turn_idx: int = -1
     verify_turn_idx: int = -1
@@ -84,19 +83,31 @@ _ACTIVE_STATE: ContextVar[EpisodeState | None] = ContextVar("guardian_cve_active
 
 
 class CVESandboxBackend:
-    """Abstract container backend supporting Modal Sandboxes and local Docker."""
+    """Abstract container backend supporting Modal Sandboxes and local Docker (sync + async)."""
+
+    def start_sync(self, image: str, workdir: str) -> Any:
+        raise NotImplementedError
+
+    def exec_sync(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
+        raise NotImplementedError
+
+    def upload_tar_b64_sync(self, handle: Any, tar_b64: str, dest_dir: str) -> None:
+        raise NotImplementedError
+
+    def stop_sync(self, handle: Any) -> None:
+        raise NotImplementedError
 
     async def start(self, image: str, workdir: str) -> Any:
-        raise NotImplementedError
+        return await asyncio.to_thread(self.start_sync, image, workdir)
 
     async def exec(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
-        raise NotImplementedError
+        return await asyncio.to_thread(self.exec_sync, handle, command, workdir, timeout_s)
 
     async def upload_tar_b64(self, handle: Any, tar_b64: str, dest_dir: str) -> None:
-        raise NotImplementedError
+        await asyncio.to_thread(self.upload_tar_b64_sync, handle, tar_b64, dest_dir)
 
     async def stop(self, handle: Any) -> None:
-        raise NotImplementedError
+        await asyncio.to_thread(self.stop_sync, handle)
 
 
 class ModalCVESandboxBackend(CVESandboxBackend):
@@ -107,8 +118,8 @@ class ModalCVESandboxBackend(CVESandboxBackend):
         app_name: str = "northwood-guardian-cve-rl",
         cpu: float = 2.0,
         memory_mb: int = 4096,
-        sandbox_timeout_s: int = 900,
-        idle_timeout_s: int = 300,
+        sandbox_timeout_s: int = 1500,
+        idle_timeout_s: int = 420,
         block_network: bool = True,
     ):
         self.app_name = app_name
@@ -126,118 +137,114 @@ class ModalCVESandboxBackend(CVESandboxBackend):
             self._app = modal.App.lookup(self.app_name, create_if_missing=True)
         return modal, self._app
 
-    async def start(self, image: str, workdir: str) -> Any:
-        def _create():
-            modal, app = self._get_modal()
-            img = modal.Image.from_registry(image)
-            return modal.Sandbox.create(
-                "sleep",
-                "infinity",
-                image=img,
-                app=app,
-                cpu=self.cpu,
-                memory=self.memory_mb,
-                timeout=self.sandbox_timeout_s,
-                idle_timeout=self.idle_timeout_s,
-                block_network=self.block_network,
-            )
+    def start_sync(self, image: str, workdir: str) -> Any:
+        modal, app = self._get_modal()
+        img = modal.Image.from_registry(image)
+        return modal.Sandbox.create(
+            "sleep",
+            "infinity",
+            image=img,
+            app=app,
+            cpu=self.cpu,
+            memory=self.memory_mb,
+            timeout=self.sandbox_timeout_s,
+            idle_timeout=self.idle_timeout_s,
+            block_network=self.block_network,
+        )
 
-        return await asyncio.to_thread(_create)
-
-    async def exec(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
-        def _run():
-            wrapped = f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
+    def exec_sync(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
+        wrapped = f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
+        try:
             proc = handle.exec("bash", "-lc", wrapped, timeout=timeout_s)
             stdout = proc.stdout.read()
             stderr = proc.stderr.read()
             rc = proc.wait()
             combined = (stdout or "") + (("\n" + stderr) if stderr else "")
             return int(rc), combined
+        except TimeoutError:
+            return 124, f"[COMMAND TIMED OUT AFTER {timeout_s}s]"
+        except Exception as exc:
+            msg = str(exc)
+            if "timeout" in msg.lower() or "timed out" in msg.lower() or "deadline" in msg.lower():
+                return 124, f"[COMMAND TIMED OUT AFTER {timeout_s}s]: {msg[:200]}"
+            raise
 
-        return await asyncio.to_thread(_run)
-
-    async def upload_tar_b64(self, handle: Any, tar_b64: str, dest_dir: str) -> None:
+    def upload_tar_b64_sync(self, handle: Any, tar_b64: str, dest_dir: str) -> None:
+        # Chunk large base64 strings via heredoc to stay safely below ARG_MAX
         cmd = (
             f"mkdir -p {shlex.quote(dest_dir)} && "
-            f"printf '%s' {shlex.quote(tar_b64)} | base64 -d | tar -xzf - -C {shlex.quote(dest_dir)}"
+            f"base64 -d <<'__GCVE_EOF__' | tar -xzf - -C {shlex.quote(dest_dir)}\n{tar_b64}\n__GCVE_EOF__"
         )
-        rc, out = await self.exec(handle, cmd, "/", timeout_s=60)
+        rc, out = self.exec_sync(handle, cmd, "/", timeout_s=60)
         if rc != 0:
             raise RuntimeError(f"Failed uploading test bundle to Modal sandbox ({rc}): {out[:400]}")
 
-    async def stop(self, handle: Any) -> None:
-        def _terminate():
-            try:
-                handle.terminate()
-            except Exception:
-                pass
-
-        await asyncio.to_thread(_terminate)
+    def stop_sync(self, handle: Any) -> None:
+        try:
+            handle.terminate()
+        except Exception:
+            pass
 
 
 class DockerCVESandboxBackend(CVESandboxBackend):
-    """Local Docker backend for reproducible evaluation, debugging, and CPU/AWS verification."""
+    """Local Docker backend for reproducible evaluation, debugging, and Brev/AWS fallback."""
 
     def __init__(self, network: str = "none", memory: str = "4g", cpus: str = "2"):
         self.network = network
         self.memory = memory
         self.cpus = cpus
 
-    async def start(self, image: str, workdir: str) -> str:
+    def start_sync(self, image: str, workdir: str) -> str:
         cname = f"gcve-{uuid.uuid4().hex[:12]}"
+        cmd = [
+            "docker",
+            "run",
+            "-d",
+            "--rm",
+            "--name",
+            cname,
+            "--network",
+            self.network,
+            "--memory",
+            self.memory,
+            "--cpus",
+            self.cpus,
+            "-w",
+            workdir,
+            image,
+            "sh",
+            "-c",
+            "sleep infinity",
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if r.returncode != 0:
+            raise RuntimeError(f"docker run failed ({r.returncode}): {r.stderr[-500:]}")
+        return cname
 
-        def _run():
-            cmd = [
-                "docker",
-                "run",
-                "-d",
-                "--rm",
-                "--name",
-                cname,
-                "--network",
-                self.network,
-                "--memory",
-                self.memory,
-                "--cpus",
-                self.cpus,
-                "-w",
-                workdir,
-                image,
-                "sh",
-                "-c",
-                "sleep infinity",
-            ]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            if r.returncode != 0:
-                raise RuntimeError(f"docker run failed ({r.returncode}): {r.stderr[-500:]}")
-            return cname
+    def exec_sync(self, handle: str, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
+        try:
+            r = subprocess.run(
+                ["docker", "exec", "-w", workdir, handle, "bash", "-lc", command],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            return r.returncode, (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
+        except subprocess.TimeoutExpired as exc:
+            out = (
+                (exc.stdout or b"").decode("utf-8", errors="replace")
+                if isinstance(exc.stdout, bytes)
+                else (exc.stdout or "")
+            )
+            return 124, out + f"\n[COMMAND TIMED OUT AFTER {timeout_s}s]"
 
-        return await asyncio.to_thread(_run)
-
-    async def exec(self, handle: str, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
-        def _run():
-            try:
-                r = subprocess.run(
-                    ["docker", "exec", "-w", workdir, handle, "bash", "-lc", command],
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_s,
-                )
-                return r.returncode, (r.stdout or "") + (("\n" + r.stderr) if r.stderr else "")
-            except subprocess.TimeoutExpired as exc:
-                out = (exc.stdout or b"").decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-                return 124, out + f"\n[COMMAND TIMED OUT AFTER {timeout_s}s]"
-
-        return await asyncio.to_thread(_run)
-
-    async def upload_tar_b64(self, handle: str, tar_b64: str, dest_dir: str) -> None:
+    def upload_tar_b64_sync(self, handle: str, tar_b64: str, dest_dir: str) -> None:
         raw = base64.b64decode(tar_b64)
         with tempfile.TemporaryDirectory(prefix="gcve_tests_") as td:
             with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
                 tf.extractall(td)
-            await self.exec(handle, f"mkdir -p {shlex.quote(dest_dir)}", "/", timeout_s=15)
-            r = await asyncio.to_thread(
-                subprocess.run,
+            self.exec_sync(handle, f"mkdir -p {shlex.quote(dest_dir)}", "/", timeout_s=15)
+            r = subprocess.run(
                 ["docker", "cp", f"{td}/.", f"{handle}:{dest_dir}"],
                 capture_output=True,
                 text=True,
@@ -246,9 +253,8 @@ class DockerCVESandboxBackend(CVESandboxBackend):
             if r.returncode != 0:
                 raise RuntimeError(f"docker cp failed: {r.stderr[-400:]}")
 
-    async def stop(self, handle: str) -> None:
-        await asyncio.to_thread(
-            subprocess.run,
+    def stop_sync(self, handle: str) -> None:
+        subprocess.run(
             ["docker", "rm", "-f", handle],
             capture_output=True,
             text=True,
@@ -267,7 +273,7 @@ def _truncate_output(text: str, max_chars: int = 6000) -> str:
 class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
     """Multi-turn real-world CVE patching environment for Halo Async-GRPO & evaluation."""
 
-    DEFAULT_MAX_TURNS = 24
+    DEFAULT_MAX_TURNS = 32
     SHAPING_COMPONENTS = (*AsyncNativeToolUseEnvironment.SHAPING_COMPONENTS, "has_diff", "post_edit_verify")
     requires_answer = True
 
@@ -275,8 +281,9 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         self,
         sandbox_backend: str = "modal",
         modal_app_name: str = "northwood-guardian-cve-rl",
-        command_timeout_s: int = 60,
-        verify_timeout_s: int = 240,
+        sandbox_timeout_s: int = 1500,
+        command_timeout_s: int = 90,
+        verify_timeout_s: int = 300,
         max_output_chars: int = 6000,
         has_diff_shaping: float = 0.05,
         post_edit_verify_shaping: float = 0.05,
@@ -289,27 +296,75 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         self.max_output_chars = int(max_output_chars)
         self.has_diff_shaping = float(has_diff_shaping)
         self.post_edit_verify_shaping = float(post_edit_verify_shaping)
-        self._states: dict[int, EpisodeState] = {}
+        self._states_by_sid: dict[str, EpisodeState] = {}
+        self._ep_to_sid: dict[int, str] = {}
 
         if sandbox_backend == "modal":
-            self.backend: CVESandboxBackend = ModalCVESandboxBackend(app_name=modal_app_name)
+            self.backend: CVESandboxBackend = ModalCVESandboxBackend(
+                app_name=modal_app_name, sandbox_timeout_s=int(sandbox_timeout_s)
+            )
         elif sandbox_backend == "docker":
             self.backend = DockerCVESandboxBackend()
         else:
             raise ValueError(f"Unsupported sandbox_backend={sandbox_backend!r}; expected 'modal' or 'docker'")
 
-        registry = NativeToolRegistry().register(
-            NativeTool(
-                name="bash",
-                description="Execute a bash command inside the vulnerable repository container.",
-                parameters=[
-                    ToolParameter(
-                        name="command",
-                        type="string",
-                        description="The bash command to run in the repository working directory.",
-                    )
-                ],
-                handler=self._tool_bash_async,
+        registry = (
+            NativeToolRegistry()
+            .register(
+                NativeTool(
+                    name="bash",
+                    description="Execute a bash command inside the vulnerable repository container.",
+                    parameters=[
+                        ToolParameter(
+                            name="command",
+                            type="string",
+                            description="The bash command to run in the repository working directory.",
+                        )
+                    ],
+                    handler=self._tool_bash_async,
+                )
+            )
+            .register(
+                NativeTool(
+                    name="read_file",
+                    description="Read lines from a source file inside the repository container with line numbers.",
+                    parameters=[
+                        ToolParameter(name="path", type="string", description="Path to the file to read."),
+                        ToolParameter(
+                            name="start_line",
+                            type="integer",
+                            description="1-based start line (default 1).",
+                            required=False,
+                        ),
+                        ToolParameter(
+                            name="end_line",
+                            type="integer",
+                            description="1-based inclusive end line (default start_line + 199).",
+                            required=False,
+                        ),
+                    ],
+                    handler=self._tool_read_file_async,
+                )
+            )
+            .register(
+                NativeTool(
+                    name="edit_file",
+                    description="Replace an exact substring in a repository file (exact match required).",
+                    parameters=[
+                        ToolParameter(name="path", type="string", description="Path to the file to edit."),
+                        ToolParameter(
+                            name="old_string",
+                            type="string",
+                            description="Exact existing text to replace (must appear in the file).",
+                        ),
+                        ToolParameter(
+                            name="new_string",
+                            type="string",
+                            description="Replacement text.",
+                        ),
+                    ],
+                    handler=self._tool_edit_file_async,
+                )
             )
         )
 
@@ -328,39 +383,82 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             return json.loads(raw)
         raise ValueError("GuardianCVEEnvironment requires a JSON task spec in context['answer']")
 
+    def _state_for(self, trajectory: Trajectory) -> EpisodeState | None:
+        sid = trajectory.info.get("_guardian_state_id")
+        if sid is None:
+            return None
+        ep_id = trajectory.info.get("episode_id")
+        if ep_id is not None:
+            self._ep_to_sid[int(ep_id)] = sid
+        return self._states_by_sid.get(sid)
+
     async def _reset_single_async(
         self, prompt: Any, context: dict[str, Any] | None = None
     ) -> Trajectory:
         task_spec = self._parse_task_spec(context)
-        traj = self._init_trajectory(prompt, context, extra_info={"task_id": task_spec.get("id", "unknown")})
-        episode_id = int(traj.info["episode_id"])
+        # Call super()._reset_single so system_prompt + initial_tool_counters are always initialized!
+        traj = super()._reset_single(prompt, context)
+        sid = uuid.uuid4().hex
+        traj.info["task_id"] = task_spec.get("id", "unknown")
+        traj.info["_guardian_state_id"] = sid
+
         workdir = str(task_spec.get("workdir") or "/src")
         image = str(task_spec["image"])
-
         handle = await self.backend.start(image=image, workdir=workdir)
-        # Snapshot /testcase + secb hashes before agent touches anything (anti-reward-hacking guard)
-        _, tamper_hash = await self.backend.exec(
+
+        # Snapshot /testcase + secb hashes + git presence + mtime marker for non-git repos
+        _, init_out = await self.backend.exec(
             handle,
+            "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
+            "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && echo __IS_GIT__=1 || echo __IS_GIT__=0; "
             "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
             workdir,
-            timeout_s=15,
+            timeout_s=20,
         )
-        self._states[episode_id] = EpisodeState(
-            episode_id=episode_id,
+        is_git = "__IS_GIT__=1" in init_out
+        tamper_lines = [ln for ln in init_out.splitlines() if not ln.startswith("__IS_GIT__=")]
+        self._states_by_sid[sid] = EpisodeState(
+            state_id=sid,
             task_spec=task_spec,
             backend_handle=handle,
             workdir=workdir,
-            tamper_baseline_hash=tamper_hash.strip(),
+            is_git_repo=is_git,
+            tamper_baseline_hash="\n".join(tamper_lines).strip(),
         )
         return traj
 
     def _reset_single(self, prompt: Any, context: dict[str, Any] | None = None) -> Trajectory:
-        return asyncio.run(self._reset_single_async(prompt, context))
+        task_spec = self._parse_task_spec(context)
+        traj = super()._reset_single(prompt, context)
+        sid = uuid.uuid4().hex
+        traj.info["task_id"] = task_spec.get("id", "unknown")
+        traj.info["_guardian_state_id"] = sid
+        workdir = str(task_spec.get("workdir") or "/src")
+        handle = self.backend.start_sync(image=str(task_spec["image"]), workdir=workdir)
+        _, init_out = self.backend.exec_sync(
+            handle,
+            "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
+            "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && echo __IS_GIT__=1 || echo __IS_GIT__=0; "
+            "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
+            workdir,
+            timeout_s=20,
+        )
+        is_git = "__IS_GIT__=1" in init_out
+        tamper_lines = [ln for ln in init_out.splitlines() if not ln.startswith("__IS_GIT__=")]
+        self._states_by_sid[sid] = EpisodeState(
+            state_id=sid,
+            task_spec=task_spec,
+            backend_handle=handle,
+            workdir=workdir,
+            is_git_repo=is_git,
+            tamper_baseline_hash="\n".join(tamper_lines).strip(),
+        )
+        return traj
 
     @contextmanager
     def _episode_binding(self, trajectory: Trajectory) -> Iterator[None]:
         with super()._episode_binding(trajectory):
-            state = self._states.get(int(trajectory.info["episode_id"]))
+            state = self._state_for(trajectory)
             token = _ACTIVE_STATE.set(state)
             try:
                 yield
@@ -388,24 +486,78 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
         return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}]"
 
-    async def _verify_episode_async(self, state: EpisodeState) -> tuple[bool, bool, str]:
-        """Run deterministic ground-truth verifier inside the live episode container."""
+    async def _tool_read_file_async(
+        self, path: str, start_line: int | None = None, end_line: int | None = None
+    ) -> str:
+        state = _ACTIVE_STATE.get()
+        if state is None or state.backend_handle is None:
+            raise RuntimeError("No active CVE sandbox session bound to this episode")
+        state.cmd_count += 1
+        s = max(1, int(start_line or 1))
+        e = max(s, int(end_line or (s + 199)))
+        if e - s > 400:
+            e = s + 400
+        cmd = f"nl -ba {shlex.quote(str(path))} | sed -n '{s},{e}p'"
+        rc, out = await self.backend.exec(state.backend_handle, cmd, state.workdir, timeout_s=30)
+        rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
+        return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}] (empty range)"
+
+    async def _tool_edit_file_async(self, path: str, old_string: str, new_string: str) -> str:
+        state = _ACTIVE_STATE.get()
+        if state is None or state.backend_handle is None:
+            raise RuntimeError("No active CVE sandbox session bound to this episode")
+        state.cmd_count += 1
+        payload_b64 = base64.b64encode(
+            json.dumps({"path": str(path), "old": str(old_string), "new": str(new_string)}).encode("utf-8")
+        ).decode("ascii")
+        py_script = (
+            "import base64, json, pathlib, sys; "
+            f"d = json.loads(base64.b64decode({payload_b64!r}).decode('utf-8')); "
+            "p = pathlib.Path(d['path']); "
+            "txt = p.read_text(encoding='utf-8'); "
+            "cnt = txt.count(d['old']); "
+            "sys.exit('ERROR: old_string not found in ' + str(p)) if cnt == 0 else None; "
+            "p.write_text(txt.replace(d['old'], d['new'], 1), encoding='utf-8'); "
+            "print(f'OK: replaced 1/{cnt} occurrence(s) in {p}')"
+        )
+        rc, out = await self.backend.exec(
+            state.backend_handle,
+            f"python3 -c {shlex.quote(py_script)}",
+            state.workdir,
+            timeout_s=30,
+        )
+        if rc == 0:
+            state.edit_turn_idx = state.cmd_count
+        return f"[exit_code={rc}]\n{out.strip()}"
+
+    def _verify_episode_sync(self, state: EpisodeState) -> tuple[bool, bool, str]:
+        """Run deterministic ground-truth verifier synchronously inside the live episode container."""
         handle = state.backend_handle
         workdir = state.workdir
         spec = state.task_spec
         runner = str(spec.get("runner") or "secbench_docker")
 
-        # 1. Check non-empty source diff
-        _, diff_out = await self.backend.exec(
-            handle, "git diff -- . 2>/dev/null | head -c 30000", workdir, timeout_s=20
-        )
-        has_diff = bool(diff_out.strip())
+        # 1. Check non-empty source diff (works for BOTH git repos and non-git LiveCVEBench containers!)
+        if state.is_git_repo:
+            _, status_out = self.backend.exec_sync(
+                handle, "git status --porcelain -- . 2>/dev/null | head -c 10000", workdir, timeout_s=20
+            )
+            has_diff = bool(status_out.strip())
+        else:
+            _, find_out = self.backend.exec_sync(
+                handle,
+                "find . -maxdepth 5 -type f -newer /tmp/.gcve_start_marker ! -path './.git/*' 2>/dev/null | head -n 20",
+                workdir,
+                timeout_s=20,
+            )
+            has_diff = bool(find_out.strip()) or state.edit_turn_idx > 0
+
         if not has_diff:
-            return False, False, "empty git diff"
+            return False, False, "empty source diff"
 
         # 2. Verify /testcase and secb scripts were not tampered with
         if state.tamper_baseline_hash:
-            _, cur_hash = await self.backend.exec(
+            _, cur_hash = self.backend.exec_sync(
                 handle,
                 "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
                 workdir,
@@ -415,13 +567,13 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
                 return False, has_diff, "TAMPER_DETECTED: /testcase or secb modified"
 
         if runner == "secbench_docker":
-            rc_build, out_build = await self.backend.exec(
+            rc_build, out_build = self.backend.exec_sync(
                 handle, "secb build", workdir, timeout_s=self.verify_timeout_s
             )
             if rc_build != 0:
                 return False, has_diff, f"secb build failed ({rc_build}): {out_build[-400:]}"
 
-            rc_repro, out_repro = await self.backend.exec(
+            rc_repro, out_repro = self.backend.exec_sync(
                 handle, "timeout 60 secb repro", workdir, timeout_s=90
             )
             expected_rc = int(spec.get("expected_rc") or 0)
@@ -435,23 +587,23 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         test_tar_b64 = spec.get("test_tar_b64")
         if not test_tar_b64:
             raise RuntimeError(f"Missing test_tar_b64 for non-secbench task {spec.get('id')}")
-        await self.backend.upload_tar_b64(handle, test_tar_b64, "/eval_tests")
-        rc_test, out_test = await self.backend.exec(
+        self.backend.upload_tar_b64_sync(handle, test_tar_b64, "/eval_tests")
+        rc_test, out_test = self.backend.exec_sync(
             handle, "TEST_DIR=/eval_tests/tests bash /eval_tests/run-tests.sh", workdir, timeout_s=self.verify_timeout_s
         )
         return rc_test == 0, has_diff, f"run-tests rc={rc_test}: {out_test[-400:]}"
 
-    async def _grade_episode_async(
+    def _grade_episode(
         self, trajectory: Trajectory, context: dict[str, Any] | None = None
     ) -> EpisodeGrade:
-        episode_id = int(trajectory.info["episode_id"])
-        state = self._states.get(episode_id)
+        """Called synchronously by Halo's _finalize_step (never calls asyncio.run inside a running loop!)."""
+        state = self._state_for(trajectory)
         tool_shaping = self._tool_use_shaping(trajectory)
         if state is None or state.backend_handle is None:
             return self._invalid_grade(trajectory, "missing CVE sandbox handle at grading time")
 
         try:
-            passed, has_diff, detail = await self._verify_episode_async(state)
+            passed, has_diff, detail = self._verify_episode_sync(state)
         except Exception as exc:
             logger.warning("CVE verification infrastructure error on %s", state.task_spec.get("id"), exc_info=True)
             return self._invalid_grade(trajectory, f"verifier error: {type(exc).__name__}: {exc}")
@@ -471,21 +623,22 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             },
         )
 
-    def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
-        return asyncio.run(self._grade_episode_async(trajectory, context))
-
     def _release_episode(self, episode_id: int) -> None:
-        state = self._states.pop(episode_id, None)
+        sid = self._ep_to_sid.pop(episode_id, None)
+        if sid is None:
+            traj = self._trajectories.get(episode_id)
+            if traj is not None:
+                sid = traj.info.get("_guardian_state_id")
+        state = self._states_by_sid.pop(sid, None) if sid else None
         if state is not None and state.backend_handle is not None:
-            try:
-                loop = asyncio.get_running_loop()
-                loop.create_task(self.backend.stop(state.backend_handle))
-            except RuntimeError:
-                asyncio.run(self.backend.stop(state.backend_handle))
+            self._run_or_schedule(self.backend.stop(state.backend_handle))
 
     def close(self) -> None:
-        for ep_id in list(self._states.keys()):
-            self._release_episode(ep_id)
+        for sid in list(self._states_by_sid.keys()):
+            state = self._states_by_sid.pop(sid, None)
+            if state is not None and state.backend_handle is not None:
+                self._run_or_schedule(self.backend.stop(state.backend_handle))
+        self._ep_to_sid.clear()
         super().close()
 
 
