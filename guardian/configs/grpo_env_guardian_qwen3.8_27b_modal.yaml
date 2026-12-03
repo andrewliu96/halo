@@ -14,8 +14,8 @@
 # Launch trainer with:
 #   torchrun --nproc_per_node=2 guardian/train_cve_grpo.py guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml
 
-# --- Model (Stage 3 SFT+DPO merged R1 checkpoint) ---
-model_name_or_path: northwoodsystems/guardian-27b-halo
+# --- Model (Start directly from merged Qwen3.8-27B + super-adapter 33.0% deep-auditing base!) ---
+model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
 chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
 force_chat_template: true
 attn_implementation: sdpa
@@ -23,12 +23,12 @@ bf16: true
 
 # --- Environment (real CVE Docker containers in isolated Modal Sandboxes) ---
 environment_type: guardian_cve
-max_turns: 24
+max_turns: 32
 environment_kwargs:
   sandbox_backend: modal
   modal_app_name: northwood-guardian-cve-rl
-  command_timeout_s: 60
-  verify_timeout_s: 240
+  command_timeout_s: 90
+  verify_timeout_s: 300
   max_output_chars: 6000
   has_diff_shaping: 0.05
   post_edit_verify_shaping: 0.05
@@ -66,11 +66,11 @@ rewards:
 
 # --- Ray Rollout Workers ---
 rollout_actor_budget: 16
-episode_timeout: 600
+episode_timeout: 900
 
 # --- Rollout Generation ---
 rollout_temperature: 0.7
-rollout_max_tokens: 4096
+rollout_max_tokens: 8192
 enable_prefetch: false
 
 # --- Dataset (clean 0% CWE-bench Real-CVE RL curriculum) ---

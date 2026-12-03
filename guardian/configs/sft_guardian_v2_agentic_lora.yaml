@@ -1,0 +1,71 @@
+# Halo Stage 3A-v2 SFT — Pure Multi-Turn Agentic Warmup (Zero Static Drills, Gentle LR)
+# Trained on northwoodsystems/guardian-cve-sft-v2 (424 train / 31 test pure multi-turn
+# verified CVE trajectories, White-Circle-audited, 0 single-turn drills, 0% CWE-bench overlap).
+# Designed to preserve Qwen3.8-27B-super-adapter's deep multi-file auditing instinct (29.5k+ reas tok).
+
+# --- Model ---
+model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
+attn_implementation: sdpa
+bf16: true
+
+# --- Dataset (100% multi-turn agentic, White-Circle-audited, 0% CWE-bench overlap) ---
+dataset:
+  - northwoodsystems/guardian-cve-sft-v2
+conversation_field: messages
+remove_unused_columns: false
+
+# --- Chat Template & Completion Masking ---
+chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
+force_chat_template: true
+train_on_completions_only: true
+assistant_message_template: "<|im_start|>assistant\n"
+pad_token: "<|endoftext|>"
+eos_token: "<|im_end|>"
+
+# --- LoRA (pure BF16, gentler rank/LR to prevent overwriting super-adapter RL policy) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+# --- Sequence Length ---
+max_length: 16384
+packing: false
+
+# --- Training (gentle lr=2e-5 — 5x lower than R1's 1e-4) ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 16
+num_train_epochs: 1.0
+learning_rate: 2.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 4
+weight_decay: 0.01
+max_grad_norm: 1.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+
+# --- Output & Checkpointing ---
+output_dir: /tmp/work/checkpoints/guardian-27b-sft-v2-lora
+eval_strategy: steps
+eval_steps: 13
+save_strategy: steps
+save_steps: 13
+save_total_limit: 3
+save_only_model: true
+
+# --- Logging & Data ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+dataloader_num_workers: 2
