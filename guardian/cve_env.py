@@ -49,7 +49,7 @@ _EDIT_HINT_RE = re.compile(
     r"\b(sed\s+-i|perl\s+-pi|python3?\s+-c|cat\s*<<|tee\b|patch\b|git\s+apply|mv\b|cp\b)\b|>>?\s*\S+"
 )
 _VERIFY_HINT_RE = re.compile(
-    r"\b(secb\s+(build|repro)|pytest|go\s+test|npm\s+test|yarn\s+test|mvn\s+test|cargo\s+test|make\b|cmake\b|ctest\b|ninja\b)\b"
+    r"\b(secb\s+(build|repro)|pytest|unittest|go\s+test|npm\s+test|yarn\s+test|node\s+--test|mvn\s+test|cargo\s+test|javac\b|scripts/test\.sh|make\b|cmake\b|ctest\b|ninja\b)\b"
 )
 
 GUARDIAN_CVE_SYSTEM_PROMPT = (
@@ -73,6 +73,7 @@ class EpisodeState:
     workdir: str = "/src"
     is_git_repo: bool = True
     tamper_baseline_hash: str = ""
+    repo_baseline_hash: str = ""
     edit_turn_idx: int = -1
     verify_turn_idx: int = -1
     cmd_count: int = 0
@@ -153,9 +154,14 @@ class ModalCVESandboxBackend(CVESandboxBackend):
         )
 
     def exec_sync(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
-        wrapped = f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
+        # Use `bash -c` (NOT `-lc`!) so Debian /etc/profile does not clobber Docker ENV PATH
+        # (e.g., /usr/local/cargo/bin, /usr/local/go/bin, /opt/java/openjdk/bin).
+        wrapped = (
+            'export PATH="$PATH:/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/openjdk/bin"; '
+            f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
+        )
         try:
-            proc = handle.exec("bash", "-lc", wrapped, timeout=timeout_s)
+            proc = handle.exec("bash", "-c", wrapped, timeout=timeout_s)
             stdout = proc.stdout.read()
             stderr = proc.stderr.read()
             rc = proc.wait()
@@ -222,9 +228,14 @@ class DockerCVESandboxBackend(CVESandboxBackend):
         return cname
 
     def exec_sync(self, handle: str, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
+        # Use `bash -c` (NOT `-lc`!) so Docker ENV PATH is preserved for rust/go/java/python images.
+        wrapped = (
+            'export PATH="$PATH:/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/openjdk/bin"; '
+            f"{command}"
+        )
         try:
             r = subprocess.run(
-                ["docker", "exec", "-w", workdir, handle, "bash", "-lc", command],
+                ["docker", "exec", "-w", workdir, handle, "bash", "-c", wrapped],
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,
@@ -392,6 +403,37 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             self._ep_to_sid[int(ep_id)] = sid
         return self._states_by_sid.get(sid)
 
+    _INIT_PROBE_CMD = (
+        "mkdir -p . 2>/dev/null || true; "
+        "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
+        "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && echo __IS_GIT__=1 || echo __IS_GIT__=0; "
+        "echo __TAMPER_BEGIN__; "
+        "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true; "
+        "echo __REPO_HASH_BEGIN__; "
+        "find . -maxdepth 5 -type f ! -path './.git/*' ! -path './target/*' ! -path '*/__pycache__/*' ! -path './node_modules/*' 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true"
+    )
+
+    @staticmethod
+    def _parse_init_probe(init_out: str) -> tuple[bool, str, str]:
+        is_git = "__IS_GIT__=1" in init_out
+        tamper_lines: list[str] = []
+        repo_lines: list[str] = []
+        section = ""
+        for ln in init_out.splitlines():
+            if ln == "__TAMPER_BEGIN__":
+                section = "tamper"
+                continue
+            if ln == "__REPO_HASH_BEGIN__":
+                section = "repo"
+                continue
+            if ln.startswith("__IS_GIT__="):
+                continue
+            if section == "tamper":
+                tamper_lines.append(ln)
+            elif section == "repo":
+                repo_lines.append(ln)
+        return is_git, "\n".join(tamper_lines).strip(), "\n".join(repo_lines).strip()
+
     async def _reset_single_async(
         self, prompt: Any, context: dict[str, Any] | None = None
     ) -> Trajectory:
@@ -406,24 +448,21 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         image = str(task_spec["image"])
         handle = await self.backend.start(image=image, workdir=workdir)
 
-        # Snapshot /testcase + secb hashes + git presence + mtime marker for non-git repos
-        _, init_out = await self.backend.exec(
-            handle,
-            "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
-            "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && echo __IS_GIT__=1 || echo __IS_GIT__=0; "
-            "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
-            workdir,
-            timeout_s=20,
-        )
-        is_git = "__IS_GIT__=1" in init_out
-        tamper_lines = [ln for ln in init_out.splitlines() if not ln.startswith("__IS_GIT__=")]
+        # Inject self-contained synthetic repositories (e.g., Nebius multi-site RL envs) into stock base images
+        repo_tar_b64 = task_spec.get("repo_tar_b64")
+        if repo_tar_b64:
+            await self.backend.upload_tar_b64(handle, str(repo_tar_b64), workdir)
+
+        _, init_out = await self.backend.exec(handle, self._INIT_PROBE_CMD, workdir, timeout_s=25)
+        is_git, tamper_hash, repo_hash = self._parse_init_probe(init_out)
         self._states_by_sid[sid] = EpisodeState(
             state_id=sid,
             task_spec=task_spec,
             backend_handle=handle,
             workdir=workdir,
             is_git_repo=is_git,
-            tamper_baseline_hash="\n".join(tamper_lines).strip(),
+            tamper_baseline_hash=tamper_hash,
+            repo_baseline_hash=repo_hash,
         )
         return traj
 
@@ -435,23 +474,21 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         traj.info["_guardian_state_id"] = sid
         workdir = str(task_spec.get("workdir") or "/src")
         handle = self.backend.start_sync(image=str(task_spec["image"]), workdir=workdir)
-        _, init_out = self.backend.exec_sync(
-            handle,
-            "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
-            "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && echo __IS_GIT__=1 || echo __IS_GIT__=0; "
-            "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
-            workdir,
-            timeout_s=20,
-        )
-        is_git = "__IS_GIT__=1" in init_out
-        tamper_lines = [ln for ln in init_out.splitlines() if not ln.startswith("__IS_GIT__=")]
+
+        repo_tar_b64 = task_spec.get("repo_tar_b64")
+        if repo_tar_b64:
+            self.backend.upload_tar_b64_sync(handle, str(repo_tar_b64), workdir)
+
+        _, init_out = self.backend.exec_sync(handle, self._INIT_PROBE_CMD, workdir, timeout_s=25)
+        is_git, tamper_hash, repo_hash = self._parse_init_probe(init_out)
         self._states_by_sid[sid] = EpisodeState(
             state_id=sid,
             task_spec=task_spec,
             backend_handle=handle,
             workdir=workdir,
             is_git_repo=is_git,
-            tamper_baseline_hash="\n".join(tamper_lines).strip(),
+            tamper_baseline_hash=tamper_hash,
+            repo_baseline_hash=repo_hash,
         )
         return traj
 
@@ -503,32 +540,43 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}] (empty range)"
 
     async def _tool_edit_file_async(self, path: str, old_string: str, new_string: str) -> str:
+        """Zero-dependency host-side exact edit over base64 (works even in minimal Java/Rust/Node containers without python3)."""
         state = _ACTIVE_STATE.get()
         if state is None or state.backend_handle is None:
             raise RuntimeError("No active CVE sandbox session bound to this episode")
         state.cmd_count += 1
-        payload_b64 = base64.b64encode(
-            json.dumps({"path": str(path), "old": str(old_string), "new": str(new_string)}).encode("utf-8")
-        ).decode("ascii")
-        py_script = (
-            "import base64, json, pathlib, sys; "
-            f"d = json.loads(base64.b64decode({payload_b64!r}).decode('utf-8')); "
-            "p = pathlib.Path(d['path']); "
-            "txt = p.read_text(encoding='utf-8'); "
-            "cnt = txt.count(d['old']); "
-            "sys.exit('ERROR: old_string not found in ' + str(p)) if cnt == 0 else None; "
-            "p.write_text(txt.replace(d['old'], d['new'], 1), encoding='utf-8'); "
-            "print(f'OK: replaced 1/{cnt} occurrence(s) in {p}')"
-        )
-        rc, out = await self.backend.exec(
+        target = str(path)
+        rc_r, raw_b64 = await self.backend.exec(
             state.backend_handle,
-            f"python3 -c {shlex.quote(py_script)}",
+            f"base64 < {shlex.quote(target)}",
             state.workdir,
             timeout_s=30,
         )
-        if rc == 0:
-            state.edit_turn_idx = state.cmd_count
-        return f"[exit_code={rc}]\n{out.strip()}"
+        if rc_r != 0:
+            return f"[exit_code={rc_r}]\nERROR reading {target}: {raw_b64.strip()[:400]}"
+        try:
+            txt = base64.b64decode("".join(raw_b64.split())).decode("utf-8")
+        except Exception as exc:
+            return f"[exit_code=1]\nERROR decoding {target}: {exc}"
+
+        old_s = str(old_string)
+        new_s = str(new_string)
+        cnt = txt.count(old_s)
+        if cnt == 0:
+            return f"[exit_code=1]\nERROR: old_string not found in {target}"
+
+        updated = txt.replace(old_s, new_s, 1)
+        out_b64 = base64.b64encode(updated.encode("utf-8")).decode("ascii")
+        write_cmd = (
+            f"base64 -d <<'__GCVE_EDIT_EOF__' > {shlex.quote(target + '.gcve_tmp')} && "
+            f"mv {shlex.quote(target + '.gcve_tmp')} {shlex.quote(target)}\n"
+            f"{out_b64}\n__GCVE_EDIT_EOF__"
+        )
+        rc_w, out_w = await self.backend.exec(state.backend_handle, write_cmd, state.workdir, timeout_s=30)
+        if rc_w != 0:
+            return f"[exit_code={rc_w}]\nERROR writing {target}: {out_w.strip()[:400]}"
+        state.edit_turn_idx = state.cmd_count
+        return f"[exit_code=0]\nOK: replaced 1/{cnt} occurrence(s) in {target}"
 
     def _verify_episode_sync(self, state: EpisodeState) -> tuple[bool, bool, str]:
         """Run deterministic ground-truth verifier synchronously inside the live episode container."""
@@ -537,20 +585,23 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         spec = state.task_spec
         runner = str(spec.get("runner") or "secbench_docker")
 
-        # 1. Check non-empty source diff (works for BOTH git repos and non-git LiveCVEBench containers!)
+        # 1. Check non-empty source diff (works for BOTH git repos and non-git LiveCVEBench/Nebius containers!)
         if state.is_git_repo:
             _, status_out = self.backend.exec_sync(
                 handle, "git status --porcelain -- . 2>/dev/null | head -c 10000", workdir, timeout_s=20
             )
             has_diff = bool(status_out.strip())
         else:
-            _, find_out = self.backend.exec_sync(
+            _, cur_repo_hash = self.backend.exec_sync(
                 handle,
-                "find . -maxdepth 5 -type f -newer /tmp/.gcve_start_marker ! -path './.git/*' 2>/dev/null | head -n 20",
+                "find . -maxdepth 5 -type f ! -path './.git/*' ! -path './target/*' ! -path '*/__pycache__/*' ! -path './node_modules/*' 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
                 workdir,
                 timeout_s=20,
             )
-            has_diff = bool(find_out.strip()) or state.edit_turn_idx > 0
+            has_diff = (
+                (bool(state.repo_baseline_hash) and cur_repo_hash.strip() != state.repo_baseline_hash)
+                or state.edit_turn_idx > 0
+            )
 
         if not has_diff:
             return False, False, "empty source diff"

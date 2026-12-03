@@ -632,18 +632,19 @@
       }
     },
     "rl_v2_hardened": {
-      "train_count": 549,
+      "train_count": 625,
       "test_count": 94,
       "extra_livecve_added": 39,
       "train_langs": {
-        "python": 78,
+        "python": 87,
         "javascript": 83,
-        "go": 64,
+        "go": 74,
+        "java": 27,
+        "rust": 18,
+        "typescript": 20,
         "c": 268,
         "cpp": 25,
-        "php": 23,
-        "java": 1,
-        "typescript": 7
+        "php": 23
       },
       "test_langs": {
         "typescript": 7,
@@ -664,7 +665,28 @@
         "done": 469,
         "errors": 0
       },
-      "contamination_checked": true
+      "contamination_checked": true,
+      "base_real_cve_train_count": 549,
+      "nebius_synthetic_added": 76,
+      "nebius_synthetic_langs": {
+        "go": 10,
+        "java": 26,
+        "python": 9,
+        "rust": 18,
+        "typescript": 13
+      },
+      "nebius_generator_models": {
+        "nebius:deepseek-ai/DeepSeek-V4-Pro-0813": 69,
+        "nebius:deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": 7
+      },
+      "train_sources": {
+        "PatchEval-verified": 199,
+        "LiveCVEBench-verified": 71,
+        "Nebius-Synthetic-MultiSite": 76,
+        "SEC-bench-cve": 185,
+        "SEC-bench-oss": 94
+      },
+      "dev_train_disjoint_checked": true
     }
   },
   "wc_vs_openrouter_audit": {
@@ -1733,7 +1755,7 @@
     },
     {
       "platform": "Modal",
-      "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream build & exploit verifiers across 549 tasks"
+      "role": "Serverless gVisor-isolated CVE Docker Sandboxes (GuardianCVEEnvironment) executing real upstream & synthetic build + exploit verifiers across 625 tasks"
     },
     {
       "platform": "White Circle",
@@ -1741,7 +1763,11 @@
     },
     {
       "platform": "OpenRouter",
-      "role": "RL prompt hardening (549 un-hinted threat-model security briefs via Claude Haiku 4.5) & independent Frontier Judge calibration (Claude Sonnet 4.6 vs White Circle)"
+      "role": "RL prompt hardening (549 un-hinted threat-model security briefs via openai/gpt-4.1-mini) & live independent Claude Opus 5.5 veto/audit JudgeTerm (112-trajectory calibration + online GRPO)"
+    },
+    {
+      "platform": "Nebius Token Factory",
+      "role": "Synthesized 76 offline-Docker 4-stage verified multi-file, multi-site executable RL environments (26 Java, 18 Rust, 13 TypeScript, 10 Go, 9 Python via DeepSeek-V4-Pro-0813 + DeepSeek-V4.1-Flash-1017-fast) where single-site partial fixes mathematically fail"
     },
     {
       "platform": "Lovable",

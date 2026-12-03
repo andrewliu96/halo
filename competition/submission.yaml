@@ -80,6 +80,7 @@ finetune:
     - "openrouter: openai/gpt-4.1-mini"
     - "openrouter: anthropic/claude-opus-5.5"
     - "nebius: deepseek-ai/DeepSeek-V4-Pro-0813"
+    - "nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
   eval_command: "python guardian/eval_cve_env.py --dataset northwoodsystems/guardian-cve-rl-v2 --split test"
   eval_data: "northwoodsystems/guardian-cve-rl-v2"
   post: ""
@@ -88,7 +89,7 @@ finetune:
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 partner:
-  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (executable multi-site Java/Rust/TypeScript/Go/Python synthetic CVE RL environments), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (BF16 LoRA SFT/DPO jobs, FP8 vLLM evals, model and dataset hosting)."
+  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (76 offline-Docker 4-stage verified multi-site Java/Rust/TypeScript/Go/Python executable RL environments via guardian/synthesize_nebius_envs.py), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (BF16 LoRA SFT/DPO jobs, FP8 vLLM evals, model and dataset hosting)."
   url: ""
   video: ""
 
