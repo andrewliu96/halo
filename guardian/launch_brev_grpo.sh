@@ -53,9 +53,9 @@ if [ "${NUM_GPUS}" -lt 2 ]; then
   exit 1
 fi
 
-# Select official Halo 1.3.0 pinned ECR images
+# Select official Halo 1.3.0 pinned ECR images (RTX PRO 6000 = SM 12.0 Blackwell -> blackwell-1.3.0)
 if [ -z "${TRAIN_IMAGE:-}" ]; then
-  if echo "${GPU_NAME}" | grep -qiE 'B200|B300|Blackwell|GB200'; then
+  if echo "${GPU_NAME}" | grep -qiE 'B200|B300|Blackwell|GB200|6000'; then
     TRAIN_IMAGE="public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
   else
     TRAIN_IMAGE="public.ecr.aws/whitecircle/halo:hopper-1.3.0"
@@ -138,7 +138,6 @@ docker run -d --rm --name "${VLLM_CONTAINER}" \
   -e NCCL_DEBUG=WARN \
   -e NCCL_IB_DISABLE=1 \
   -e NCCL_NET=Socket \
-  -e NCCL_P2P_LEVEL=NVL \
   -e NCCL_SOCKET_IFNAME="^docker,veth" \
   -e HF_TOKEN="${HF_TOKEN}" \
   -e HF_HOME=/tmp/work/hf \
@@ -194,6 +193,12 @@ echo "=== [5/6] Start Background HF Bucket Checkpoint Sync (Every 10m) ==="
 ) &
 SYNC_PID=$!
 
+# Scale gradient_accumulation_steps cleanly with DP so global batch stays 16 episodes/step (4 prompts x 4 gens)
+GRAD_ACC_OVERRIDE=""
+if [ "${TRAIN_NPROC}" -ge 2 ]; then
+  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps 8"
+fi
+
 echo "=== [6/6] Launch Halo Stage 4 Async Environmental GRPO Trainer on GPU(s) [${TRAIN_GPUS}] ==="
 docker run --rm --name "guardian-trainer-${VLLM_PORT}" \
   --gpus all --network host --ipc=host --ulimit memlock=-1 --ulimit stack=67108864 --shm-size=128g \
@@ -203,7 +208,6 @@ docker run --rm --name "guardian-trainer-${VLLM_PORT}" \
   -e NCCL_DEBUG=WARN \
   -e NCCL_IB_DISABLE=1 \
   -e NCCL_NET=Socket \
-  -e NCCL_P2P_LEVEL=NVL \
   -e NCCL_SOCKET_IFNAME="^docker,veth" \
   -e PYTHONPATH=/workspace \
   -e HF_TOKEN="${HF_TOKEN}" \
@@ -227,7 +231,7 @@ docker run --rm --name "guardian-trainer-${VLLM_PORT}" \
   bash -lc "
     set -euo pipefail
     python3 -c 'import guardian.cve_env, whitecircle, modal; from halo.environments.registry import get_registered_environments; assert \"guardian_cve\" in get_registered_environments(); print(\"PREFLIGHT OK: guardian_cve + whitecircle + modal\")'
-    torchrun --nproc_per_node=${TRAIN_NPROC} --master_port=29510 guardian/train_cve_grpo.py ${CONFIG}
+    torchrun --nproc_per_node=${TRAIN_NPROC} --master_port=29510 guardian/train_cve_grpo.py ${CONFIG} ${GRAD_ACC_OVERRIDE}
   " 2>&1 | tee "${GUARDIAN_SCRATCH}/logs/grpo_train.log"
 TRAIN_RC=${PIPESTATUS[0]}
 
