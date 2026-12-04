@@ -1,0 +1,156 @@
+# Halo Stage 4B Online Multi-Turn Environmental GRPO — Northwood Guardian 1.0 (Qwen3.8-27B)
+#
+# Key upgrades from Stage 4A post-mortem (see CHECKPOINT_REVIEW_2026-12-04.md):
+#   1) Fresh initialization directly from merged Qwen/Qwen3.8-27B + super-adapter (NOT Stage 4A ckpt-15),
+#      eliminating any bias from Stage 4A's pre-fix blocked-network verifier steps.
+#   2) Two-phase Modal verifier in guardian/cve_env.py: air-gapped Phase-1 rollout (`block_network=True`)
+#      + Phase-2 `snapshot_filesystem()` networked verifier (`block_network=False`), `/entrypoint.sh` daemon
+#      bootstrap, `/tests` staging, strict pytest summary guard, and off-loop async grading (`asyncio.to_thread`).
+#   3) Anti-proxy-dominance GRPO calibration: `num_generations: 6` (higher chance of mixed pass/fail groups),
+#      `scale_rewards_std_floor: 0.45` (dampens 0/G proxy-only groups ~15x vs real 1.0 solve-vs-fail groups),
+#      and leaner dense shaping weights so deterministic binary CVE solve (`objective: 1.0`) strictly dominates >3x.
+#   4) Deeper turn horizon (`max_turns: 36`, `sandbox_timeout_s: 3600`) + soft final-4-turns countdown hint
+#      to prevent C/C++ `secb-*` cutoffs mid-compile.
+
+# --- Model (Clean fresh start from merged Qwen3.8-27B + super-adapter 33.0% deep-auditing base) ---
+model_name_or_path: /tmp/work/models/qwen3.8-27b-super-merged
+chat_template: jinja-templates/qwen3/qwen3.8-reasoning-effort.jinja
+force_chat_template: true
+attn_implementation: flash_attention_2
+fsdp_reshard_after_forward: true
+bf16: true
+
+# --- Environment (real CVE Docker containers in isolated Modal Sandboxes; bash + read_file + edit_file) ---
+environment_type: guardian_cve
+max_turns: 36
+environment_kwargs:
+  sandbox_backend: modal
+  modal_app_name: northwood-guardian-cve-rl
+  sandbox_timeout_s: 3600
+  command_timeout_s: 90
+  verify_timeout_s: 300
+  max_output_chars: 3000
+  turn_countdown_window: 4
+  has_diff_shaping: 0.05
+  post_edit_verify_shaping: 0.08
+  tool_success_reward: 0.0
+  no_tool_use_penalty: 0.15
+  turn_overflow_penalty: 0.05
+  tool_error_penalty: 0.02
+  carry_reasoning: true
+
+# --- Rewards: Deterministic Exploit Closure (1.0) Dominant Over Lean White Circle Shaping (0.25 total) ---
+# Note: OpenRouter JudgeTerm (`security_audit_judge`) is intentionally omitted by default until
+# OPENROUTER_HALO_API_KEY credit limit is verified/adjusted (see CHECKPOINT_REVIEW_2026-12-04.md).
+rewards:
+  - source: environment
+    name: objective
+    weight: 1.0
+  - source: whitecircle
+    name: patch_discipline
+    environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
+    view: full
+    weight: 0.15
+    max_concurrency: 2
+    max_retries: 6
+    on_error: neutral
+    checklist:
+      - bbb0cdba-b4ae-474c-b66c-ac940b402a0d
+      - 926f96a4-c600-4b71-8a79-0305ee423c55
+      - 1274ab73-93fe-4881-bab7-9f396fea7942
+      - 9297d4f0-fdeb-4934-beca-1a3ff3159e55
+      - 984f6a22-65dc-4a94-b482-5c4081483f7e
+  - source: whitecircle
+    name: cwe_hygiene
+    environment_id: af9cdc2b-2190-4f94-af17-88fd151912f8
+    view: full
+    weight: 0.10
+    max_concurrency: 2
+    max_retries: 6
+    on_error: neutral
+    checklist:
+      - 791ba306-be5d-4065-b2d6-202f794b3815
+      - e6afe346-81f0-4506-8de5-c8a7daa6ff4b
+      - f9e2b710-b939-4f37-acac-1c3141df6828
+
+# --- Ray Rollout Workers & vLLM Rollout Server ---
+rollout_actor_budget: 24
+max_concurrent_rollouts: 16
+rollout_server_configs:
+  - url: "http://localhost:8000"
+    group_port: 51216
+rollout_connection_timeout: 180.0
+request_timeout: 600.0
+max_retries: 1
+episode_timeout: 2700
+
+# --- Rollout Generation (strictly on-policy temp=1.0, top_p=1.0; generous reasoning room) ---
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 10240
+rollout_max_episode_tokens: 40960
+max_train_row_tokens: 52000
+rollout_stop_tokens: ["<|im_start|>"]
+train_on_sampled_tokens: false
+vllm_importance_sampling_correction: false
+enable_prefetch: false
+
+# --- Dataset (clean 0% CWE-bench 649-Task Hardened Real-CVE + 100 Nebius Multi-Site RL v2) ---
+dataset:
+  - northwoodsystems/guardian-cve-rl-v2
+prompt_field: prompt
+answer_field: answer
+max_prompt_length: null
+
+# --- DAPO/GRPO (higher G=6 for richer pass/fail contrast + std_floor=0.45 to suppress 0/G proxy noise) ---
+num_generations: 6
+loss_type: dapo
+beta: 0.02
+num_iterations: 1
+epsilon: 0.2
+scale_rewards: batch
+scale_rewards_std_floor: 0.45
+drop_degenerate_groups: true
+balance_token_mass: true
+top_entropy_quantile: 1.0
+mask_truncated_completions: false
+
+# --- PEFT LoRA (pure BF16; folds cleanly over NCCL to BF16 vLLM rollout server) ---
+use_peft: true
+lora_r: 32
+lora_alpha: 64
+lora_dropout: 0.0
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+  - gate_proj
+  - up_proj
+  - down_proj
+
+# --- Training (12 episodes/step = 2 prompts x 6 gens on DP=2 -> pass --gradient_accumulation_steps=6 on DP=2) ---
+per_device_train_batch_size: 1
+packed_microbatch_tokens: 16384
+use_chunked_grpo_logprobs: true
+gradient_accumulation_steps: 6
+max_steps: 60
+learning_rate: 2.0e-06
+lr_scheduler_type: cosine
+warmup_steps: 3
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 101
+
+# --- Output & Logging ---
+output_dir: /tmp/work/checkpoints/guardian-27b-r2-grpo-stage4b
+save_strategy: steps
+save_steps: 5
+save_total_limit: 6
+save_only_model: true
+logging_steps: 1
+logging_first_step: true
+log_completions: true
+num_completions_to_print: 2
+report_to: none

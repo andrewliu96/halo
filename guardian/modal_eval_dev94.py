@@ -278,11 +278,12 @@ def _run_eval_cli(
     env_cfg = {
         "sandbox_backend": "modal",
         "modal_app_name": "northwood-guardian-cve-rl",
-        "sandbox_timeout_s": 1800,
+        "sandbox_timeout_s": 3600,
         "command_timeout_s": 90,
         "verify_timeout_s": 300,
         "max_output_chars": 3000,
         "max_turns": max_turns,
+        "turn_countdown_window": 4,
         "tool_success_reward": 0.0,
         "carry_reasoning": True,
     }
@@ -293,7 +294,7 @@ def _run_eval_cli(
         top_p=top_p,
         max_tokens=max_tokens,
         request_timeout=600.0,
-        episode_timeout=1500.0,
+        episode_timeout=2400.0,
         max_retries=2,
     )
 

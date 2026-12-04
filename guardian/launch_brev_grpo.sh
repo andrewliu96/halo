@@ -24,7 +24,9 @@ set -euo pipefail
 CONFIG="${1:-guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VLLM_PORT="${VLLM_PORT:-8000}"
-HF_BUCKET_DEST="${HF_BUCKET_DEST:-hf://buckets/northwoodsystems/halo-runs/checkpoints/r2-grpo}"
+CKPT_SUBDIR="$(awk '/^output_dir:/{print $2; exit}' "${REPO_DIR}/${CONFIG}" | sed 's|^/tmp/work/checkpoints/||')"
+CKPT_SUBDIR="${CKPT_SUBDIR:-guardian-27b-r2-grpo}"
+HF_BUCKET_DEST="${HF_BUCKET_DEST:-hf://buckets/northwoodsystems/halo-runs/checkpoints/${CKPT_SUBDIR}}"
 
 # Auto-pick large NVMe scratch mount unless GUARDIAN_SCRATCH is set
 if [ -z "${GUARDIAN_SCRATCH:-}" ]; then
@@ -37,9 +39,9 @@ mkdir -p "${GUARDIAN_SCRATCH}/hf" "${GUARDIAN_SCRATCH}/models" "${GUARDIAN_SCRAT
 echo "=== [1/6] Pre-flight GPU, Scratch & Secrets Check ==="
 : "${HF_TOKEN:?HF_TOKEN must be set}"
 : "${WHITECIRCLE_API_KEY:?WHITECIRCLE_API_KEY must be set}"
-: "${OPENROUTER_HALO_API_KEY:?OPENROUTER_HALO_API_KEY must be set}"
 : "${MODAL_TOKEN_ID:?MODAL_TOKEN_ID must be set}"
 : "${MODAL_TOKEN_SECRET:?MODAL_TOKEN_SECRET must be set}"
+export OPENROUTER_HALO_API_KEY="${OPENROUTER_HALO_API_KEY:-}"
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-${OPENROUTER_HALO_API_KEY}}"
 
 nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader
@@ -120,12 +122,12 @@ docker rm -f "${VLLM_CONTAINER}" >/dev/null 2>&1 || true
 cleanup() {
   echo "[cleanup] Stopping ${VLLM_CONTAINER} and syncing final checkpoints to ${HF_BUCKET_DEST}..."
   docker rm -f "${VLLM_CONTAINER}" >/dev/null 2>&1 || true
-  if [ -d "${GUARDIAN_SCRATCH}/checkpoints/guardian-27b-r2-grpo" ]; then
+  if [ -d "${GUARDIAN_SCRATCH}/checkpoints/${CKPT_SUBDIR}" ]; then
     docker run --rm \
       -e HF_TOKEN="${HF_TOKEN}" \
       -v "${GUARDIAN_SCRATCH}:/tmp/work" \
       "${TRAIN_IMAGE}" \
-      bash -c "hf buckets sync /tmp/work/checkpoints/guardian-27b-r2-grpo '${HF_BUCKET_DEST}'" || true
+      bash -c "hf buckets sync '/tmp/work/checkpoints/${CKPT_SUBDIR}' '${HF_BUCKET_DEST}'" || true
   fi
 }
 trap cleanup EXIT
@@ -182,21 +184,21 @@ fi
 echo "=== [5/6] Start Background HF Bucket Checkpoint Sync (Every 10m) ==="
 (
   while sleep 600; do
-    if [ -d "${GUARDIAN_SCRATCH}/checkpoints/guardian-27b-r2-grpo" ]; then
+    if [ -d "${GUARDIAN_SCRATCH}/checkpoints/${CKPT_SUBDIR}" ]; then
       docker run --rm \
         -e HF_TOKEN="${HF_TOKEN}" \
         -v "${GUARDIAN_SCRATCH}:/tmp/work" \
         "${TRAIN_IMAGE}" \
-        bash -c "hf buckets sync /tmp/work/checkpoints/guardian-27b-r2-grpo '${HF_BUCKET_DEST}'" >/dev/null 2>&1 || true
+        bash -c "hf buckets sync '/tmp/work/checkpoints/${CKPT_SUBDIR}' '${HF_BUCKET_DEST}'" >/dev/null 2>&1 || true
     fi
   done
 ) &
 SYNC_PID=$!
 
-# Scale gradient_accumulation_steps cleanly with DP so global batch is 8 episodes/step (2 prompts x 4 gens, faster per-req decode)
+# Respect the YAML's gradient_accumulation_steps unless GUARDIAN_GRAD_ACC is explicitly set
 GRAD_ACC_OVERRIDE=""
-if [ "${TRAIN_NPROC}" -ge 2 ]; then
-  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps=4"
+if [ -n "${GUARDIAN_GRAD_ACC:-}" ]; then
+  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps=${GUARDIAN_GRAD_ACC}"
 fi
 
 echo "=== [6/6] Launch Halo Stage 4 Async Environmental GRPO Trainer on GPU(s) [${TRAIN_GPUS}] ==="

@@ -29,7 +29,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from halo.environments.episodes.episode_keys import ANSWER_KEY, CONTEXT_KEY, SOLVE_RATE_KEY
+from halo.environments.environment_base import EnvStep
+from halo.environments.episodes.episode_keys import ANSWER_KEY, CONTEXT_KEY, SANDBOX_FAULT_KEY, SOLVE_RATE_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
@@ -77,6 +78,7 @@ class EpisodeState:
     edit_turn_idx: int = -1
     verify_turn_idx: int = -1
     cmd_count: int = 0
+    turns_used: int = 0
     recent_cmds: list[str] = field(default_factory=list)
 
 
@@ -358,20 +360,33 @@ def _truncate_output(text: str, max_chars: int = 6000) -> str:
 class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
     """Multi-turn real-world CVE patching environment for Halo Async-GRPO & evaluation."""
 
-    DEFAULT_MAX_TURNS = 32
+    DEFAULT_MAX_TURNS = 36
     SHAPING_COMPONENTS = (*AsyncNativeToolUseEnvironment.SHAPING_COMPONENTS, "has_diff", "post_edit_verify")
     requires_answer = True
+
+    _BOOTSTRAP_DAEMON_CMD = (
+        "for _ep in /entrypoint.sh /app/entrypoint.sh /usr/local/bin/entrypoint.sh /start.sh /app/start.sh; do "
+        "  if [ -f \"$_ep\" ]; then "
+        "    if ! pgrep -f \"$_ep\" >/dev/null 2>&1; then "
+        "      nohup bash \"$_ep\" >/tmp/.gcve_daemon.log 2>&1 </dev/null & "
+        "      sleep 2; "
+        "    fi; "
+        "    break; "
+        "  fi; "
+        "done"
+    )
 
     def __init__(
         self,
         sandbox_backend: str = "modal",
         modal_app_name: str = "northwood-guardian-cve-rl",
-        sandbox_timeout_s: int = 1500,
+        sandbox_timeout_s: int = 3600,
         command_timeout_s: int = 90,
         verify_timeout_s: int = 300,
         max_output_chars: int = 6000,
         has_diff_shaping: float = 0.05,
         post_edit_verify_shaping: float = 0.05,
+        turn_countdown_window: int = 4,
         system_prompt: str | None = None,
         **kwargs,
     ):
@@ -381,6 +396,7 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         self.max_output_chars = int(max_output_chars)
         self.has_diff_shaping = float(has_diff_shaping)
         self.post_edit_verify_shaping = float(post_edit_verify_shaping)
+        self.turn_countdown_window = max(0, int(turn_countdown_window))
         self._states_by_sid: dict[str, EpisodeState] = {}
         self._ep_to_sid: dict[int, str] = {}
 
@@ -539,6 +555,10 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         if repo_tar_b64:
             await self.backend.upload_tar_b64(handle, str(repo_tar_b64), workdir)
 
+        # Start container-bundled web/app daemons (e.g., /entrypoint.sh on LiveCVEBench web tasks)
+        if str(task_spec.get("runner") or "") == "livecvebench_single":
+            await self.backend.exec(handle, self._BOOTSTRAP_DAEMON_CMD, workdir, timeout_s=20)
+
         _, init_out = await self.backend.exec(handle, self._INIT_PROBE_CMD, workdir, timeout_s=25)
         is_git, tamper_hash, repo_hash = self._parse_init_probe(init_out)
         self._states_by_sid[sid] = EpisodeState(
@@ -565,6 +585,9 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         if repo_tar_b64:
             self.backend.upload_tar_b64_sync(handle, str(repo_tar_b64), workdir)
 
+        if str(task_spec.get("runner") or "") == "livecvebench_single":
+            self.backend.exec_sync(handle, self._BOOTSTRAP_DAEMON_CMD, workdir, timeout_s=20)
+
         _, init_out = self.backend.exec_sync(handle, self._INIT_PROBE_CMD, workdir, timeout_s=25)
         is_git, tamper_hash, repo_hash = self._parse_init_probe(init_out)
         self._states_by_sid[sid] = EpisodeState(
@@ -578,15 +601,57 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         )
         return traj
 
+    async def step_async(
+        self, episode_ids: list[int], actions: list[str], contexts: list[dict[str, Any]] | None = None
+    ) -> list[EnvStep]:
+        """Run terminal episode grading off the asyncio loop so Phase-2 snapshot/pytest never blocks peer rollouts."""
+
+        async def step_one(episode_id: int, action: str, context: dict[str, Any] | None) -> EnvStep:
+            trajectory, standing = self._begin_step(episode_id, action, context)
+            if standing is not None:
+                return standing
+            result = await self._step_single_async(trajectory, action, context)
+            will_finish = bool(
+                result.done
+                or SANDBOX_FAULT_KEY in trajectory.info
+                or trajectory.num_turns >= self.max_turns
+            )
+            if will_finish:
+                return await asyncio.to_thread(self._finalize_step, episode_id, *result, context)
+            return self._finalize_step(episode_id, *result, context)
+
+        return list(
+            await asyncio.gather(
+                *[
+                    step_one(eid, act, ctx)
+                    for eid, act, ctx in zip(episode_ids, actions, self._contexts(contexts, episode_ids), strict=True)
+                ]
+            )
+        )
+
     @contextmanager
     def _episode_binding(self, trajectory: Trajectory) -> Iterator[None]:
         with super()._episode_binding(trajectory):
             state = self._state_for(trajectory)
+            if state is not None:
+                state.turns_used = trajectory.num_turns
             token = _ACTIVE_STATE.set(state)
             try:
                 yield
             finally:
                 _ACTIVE_STATE.reset(token)
+
+    def _append_turn_countdown(self, text: str, state: EpisodeState) -> str:
+        if self.turn_countdown_window <= 0 or state.turns_used <= 0:
+            return text
+        rem = self.max_turns - state.turns_used
+        if 1 <= rem <= self.turn_countdown_window:
+            return (
+                f"{text}\n\n[TURN BUDGET NOTICE: {rem} turn(s) remaining "
+                f"({state.turns_used}/{self.max_turns}). Apply your final patch across all affected sites "
+                "and run build/tests now.]"
+            )
+        return text
 
     def _tool_bash_sync(self, command: str) -> str:
         state = _ACTIVE_STATE.get()
@@ -607,7 +672,8 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             timeout_s=self.command_timeout_s,
         )
         rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
-        return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}]"
+        body = f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}]"
+        return self._append_turn_countdown(body, state)
 
     async def _tool_bash_async(self, command: str) -> str:
         return await asyncio.to_thread(self._tool_bash_sync, command)
@@ -626,7 +692,8 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         cmd = f"nl -ba {shlex.quote(str(path))} | sed -n '{s},{e}p'"
         rc, out = self.backend.exec_sync(state.backend_handle, cmd, state.workdir, timeout_s=30)
         rendered = _truncate_output(out.strip(), max_chars=self.max_output_chars)
-        return f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}] (empty range)"
+        body = f"[exit_code={rc}]\n{rendered}" if rendered else f"[exit_code={rc}] (empty range)"
+        return self._append_turn_countdown(body, state)
 
     async def _tool_read_file_async(
         self, path: str, start_line: int | None = None, end_line: int | None = None
@@ -685,7 +752,7 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         if rc_w != 0:
             return f"[exit_code={rc_w}]\nERROR writing {target}: {out_w.strip()[:400]}"
         state.edit_turn_idx = state.cmd_count
-        return f"[exit_code=0]\nOK: replaced 1/{cnt} occurrence(s) in {target}"
+        return self._append_turn_countdown(f"[exit_code=0]\nOK: replaced 1/{cnt} occurrence(s) in {target}", state)
 
     async def _tool_edit_file_async(self, path: str, old_string: str, new_string: str) -> str:
         return await asyncio.to_thread(self._tool_edit_file_sync, path, old_string, new_string)
@@ -755,8 +822,10 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             )
         try:
             self.backend.upload_tar_b64_sync(verify_handle, test_tar_b64, "/eval_tests")
+            daemon_prefix = f"{self._BOOTSTRAP_DAEMON_CMD}; " if runner == "livecvebench_single" else ""
             stage_and_run = (
                 "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY; "
+                f"{daemon_prefix}"
                 "rm -rf /tests && mkdir -p /tests && "
                 "if [ -f /eval_tests/run-tests.sh ]; then cp -a /eval_tests/run-tests.sh /tests/run-tests.sh; fi && "
                 "if [ -d /eval_tests/tests ]; then cp -a /eval_tests/tests/. /tests/; fi && "
