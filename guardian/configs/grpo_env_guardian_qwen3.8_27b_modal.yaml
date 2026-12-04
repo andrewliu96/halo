@@ -117,7 +117,11 @@ rollout_top_p: 1.0
 rollout_max_tokens: 12288
 rollout_max_episode_tokens: 65536
 rollout_stop_tokens: ["<|im_start|>"]
-enable_prefetch: true
+# Whole-trajectory single-row tokenization (1 row/episode instead of O(T^2) per-turn prefix rows):
+# valid because GuardianCVEEnvironment never rewrites history and carry_reasoning preserves <think> verbatim.
+train_on_sampled_tokens: false
+vllm_importance_sampling_correction: false
+enable_prefetch: false
 
 # --- Dataset (clean 0% CWE-bench 649-Task Hardened Real-CVE + 100 Nebius Multi-Site RL v2 curriculum) ---
 dataset:
@@ -153,10 +157,11 @@ lora_target_modules:
   - up_proj
   - down_proj
 
-# --- Training (gradient_accumulation_steps divisible by num_generations=4; 16 episodes = 4 prompts/step) ---
+# --- Training (gradient_accumulation_steps divisible by num_generations=4; 8 episodes = 2 prompts/step on DP=2) ---
 per_device_train_batch_size: 1
+packed_microbatch_tokens: 16384
 use_chunked_grpo_logprobs: true
-gradient_accumulation_steps: 16
+gradient_accumulation_steps: 8
 max_steps: 80
 learning_rate: 3.0e-06
 lr_scheduler_type: cosine

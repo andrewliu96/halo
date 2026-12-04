@@ -193,10 +193,10 @@ echo "=== [5/6] Start Background HF Bucket Checkpoint Sync (Every 10m) ==="
 ) &
 SYNC_PID=$!
 
-# Scale gradient_accumulation_steps cleanly with DP so global batch stays 16 episodes/step (4 prompts x 4 gens)
+# Scale gradient_accumulation_steps cleanly with DP so global batch is 8 episodes/step (2 prompts x 4 gens, faster per-req decode)
 GRAD_ACC_OVERRIDE=""
 if [ "${TRAIN_NPROC}" -ge 2 ]; then
-  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps=8"
+  GRAD_ACC_OVERRIDE="--gradient_accumulation_steps=4"
 fi
 
 echo "=== [6/6] Launch Halo Stage 4 Async Environmental GRPO Trainer on GPU(s) [${TRAIN_GPUS}] ==="
