@@ -29,7 +29,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
-from halo.environments.episodes.episode_keys import ANSWER_KEY, CONTEXT_KEY
+from halo.environments.episodes.episode_keys import ANSWER_KEY, CONTEXT_KEY, SOLVE_RATE_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Trajectory
 from halo.environments.protocols.native_tool_use import AsyncNativeToolUseEnvironment
@@ -98,6 +98,10 @@ class CVESandboxBackend:
     def stop_sync(self, handle: Any) -> None:
         raise NotImplementedError
 
+    def open_verifier_handle_sync(self, handle: Any, workdir: str, timeout_s: int = 420) -> tuple[Any, bool]:
+        """Return `(verify_handle, should_stop_after)` for post-episode grading that may require network access."""
+        return handle, False
+
     async def start(self, image: str, workdir: str) -> Any:
         return await asyncio.to_thread(self.start_sync, image, workdir)
 
@@ -109,6 +113,16 @@ class CVESandboxBackend:
 
     async def stop(self, handle: Any) -> None:
         await asyncio.to_thread(self.stop_sync, handle)
+
+
+_CLEAN_PROXY_ENV: dict[str, str] = {
+    "http_proxy": "",
+    "https_proxy": "",
+    "HTTP_PROXY": "",
+    "HTTPS_PROXY": "",
+    "all_proxy": "",
+    "ALL_PROXY": "",
+}
 
 
 class ModalCVESandboxBackend(CVESandboxBackend):
@@ -132,8 +146,14 @@ class ModalCVESandboxBackend(CVESandboxBackend):
         self._app = None
 
     def _get_modal(self):
+        import warnings  # noqa: PLC0415
+
         import modal  # noqa: PLC0415
 
+        try:
+            warnings.filterwarnings("ignore", category=modal.exception.AsyncUsageWarning)
+        except Exception:
+            pass
         if self._app is None:
             self._app = modal.App.lookup(self.app_name, create_if_missing=True)
         return modal, self._app
@@ -152,13 +172,40 @@ class ModalCVESandboxBackend(CVESandboxBackend):
             timeout=self.sandbox_timeout_s,
             idle_timeout=self.idle_timeout_s,
             block_network=self.block_network,
+            env=_CLEAN_PROXY_ENV,
         )
+
+    def open_verifier_handle_sync(self, handle: Any, workdir: str, timeout_s: int = 420) -> tuple[Any, bool]:
+        """Snapshot the air-gapped agent filesystem into a short-lived networked verifier sandbox.
+
+        Keeps Phase 1 agent rollouts 100% air-gapped (`block_network=True`) while allowing upstream
+        LiveCVEBench / PatchEval `run-tests.sh` scripts to install `uv`/`pytest` cleanly during Phase 2 grading.
+        """
+        if not self.block_network:
+            return handle, False
+        modal, app = self._get_modal()
+        snap_img = handle.snapshot_filesystem(timeout=60, ttl=3600)
+        verify_sb = modal.Sandbox.create(
+            "sh",
+            "-c",
+            "sleep 3600 || while true; do sleep 600; done",
+            image=snap_img,
+            app=app,
+            cpu=self.cpu,
+            memory=self.memory_mb,
+            timeout=max(300, int(timeout_s) + 120),
+            idle_timeout=max(300, int(timeout_s) + 120),
+            block_network=False,
+            env=_CLEAN_PROXY_ENV,
+        )
+        return verify_sb, True
 
     def exec_sync(self, handle: Any, command: str, workdir: str, timeout_s: int = 60) -> tuple[int, str]:
         # Use `bash -c` (NOT `-lc`!) so Debian /etc/profile does not clobber Docker ENV PATH
         # (e.g., /usr/local/cargo/bin, /usr/local/go/bin, /opt/java/openjdk/bin).
-        # Use `text=False` and UTF-8 replacement decoding so binary PoC stdout never raises UnicodeDecodeError.
+        # Clear baked-in upstream proxy env vars (e.g., oversea-squid) and decode binary stdout safely.
         wrapped = (
+            "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY; "
             'export PATH="$PATH:/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/openjdk/bin"; '
             f"cd {shlex.quote(workdir)} 2>/dev/null || true; {command}"
         )
@@ -225,6 +272,14 @@ class DockerCVESandboxBackend(CVESandboxBackend):
             cname,
             "--network",
             self.network,
+            "-e",
+            "http_proxy=",
+            "-e",
+            "https_proxy=",
+            "-e",
+            "HTTP_PROXY=",
+            "-e",
+            "HTTPS_PROXY=",
             "--memory",
             self.memory,
             "--cpus",
@@ -285,6 +340,11 @@ class DockerCVESandboxBackend(CVESandboxBackend):
             text=True,
             timeout=30,
         )
+
+    def open_verifier_handle_sync(self, handle: str, workdir: str, timeout_s: int = 420) -> tuple[str, bool]:
+        if self.network == "none":
+            subprocess.run(["docker", "network", "connect", "bridge", handle], capture_output=True, timeout=30)
+        return handle, False
 
 
 def _truncate_output(text: str, max_chars: int = 6000) -> str:
@@ -682,15 +742,60 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             detail = f"build=0 repro={rc_repro} expected={expected_rc} sanitizer={sanitizer_hit}"
             return passed, has_diff, detail
 
-        # LiveCVEBench / PatchEval: inject held-out tests/ only AFTER agent finishes
+        # LiveCVEBench / PatchEval / Nebius synthetic: inject held-out tests/ only AFTER agent finishes
         test_tar_b64 = spec.get("test_tar_b64")
         if not test_tar_b64:
             raise RuntimeError(f"Missing test_tar_b64 for non-secbench task {spec.get('id')}")
-        self.backend.upload_tar_b64_sync(handle, test_tar_b64, "/eval_tests")
-        rc_test, out_test = self.backend.exec_sync(
-            handle, "TEST_DIR=/eval_tests/tests bash /eval_tests/run-tests.sh", workdir, timeout_s=self.verify_timeout_s
-        )
-        return rc_test == 0, has_diff, f"run-tests rc={rc_test}: {out_test[-400:]}"
+
+        verify_handle = handle
+        cleanup_verify = False
+        if runner == "livecvebench_single":
+            verify_handle, cleanup_verify = self.backend.open_verifier_handle_sync(
+                handle, workdir, timeout_s=self.verify_timeout_s
+            )
+        try:
+            self.backend.upload_tar_b64_sync(verify_handle, test_tar_b64, "/eval_tests")
+            stage_and_run = (
+                "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY; "
+                "rm -rf /tests && mkdir -p /tests && "
+                "if [ -f /eval_tests/run-tests.sh ]; then cp -a /eval_tests/run-tests.sh /tests/run-tests.sh; fi && "
+                "if [ -d /eval_tests/tests ]; then cp -a /eval_tests/tests/. /tests/; fi && "
+                "chmod +x /tests/run-tests.sh && "
+                "TEST_DIR=/tests bash /tests/run-tests.sh"
+            )
+            rc_test, out_test = self.backend.exec_sync(
+                verify_handle, stage_and_run, workdir, timeout_s=self.verify_timeout_s
+            )
+        finally:
+            if cleanup_verify:
+                self.backend.stop_sync(verify_handle)
+
+        passed = self._judge_test_script_output(rc_test, out_test)
+        return passed, has_diff, f"run-tests rc={rc_test}: {out_test[-600:]}"
+
+    @staticmethod
+    def _judge_test_script_output(rc: int, out: str) -> bool:
+        """Guard against upstream `run-tests.sh` scripts missing `set -e` (e.g., printing banner after pytest fails)."""
+        if rc != 0:
+            return False
+        low = out.lower()
+        # Catch pytest invocations that collected 0 tests or had failed/errored tests despite rc==0
+        if "collected 0 items" in low and not re.search(r"\b[1-9]\d*\s+passed\b", low):
+            return False
+        if "pytest" in low or "=== short test summary info ===" in low or "test session starts" in low:
+            if re.search(r"\b[1-9]\d*\s+(failed|error|errors)\b", low):
+                return False
+            if re.search(r"^FAILED\s+", out, re.MULTILINE):
+                return False
+            if not re.search(r"\b[1-9]\d*\s+passed\b", low):
+                return False
+        return True
+
+    def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
+        metrics = super().rollout_metrics(trajectory)
+        if "cve_passed" in trajectory.info:
+            metrics[SOLVE_RATE_KEY] = 1.0 if trajectory.info.get("cve_passed") else 0.0
+        return metrics
 
     def _grade_episode(
         self, trajectory: Trajectory, context: dict[str, Any] | None = None
