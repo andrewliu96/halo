@@ -534,7 +534,7 @@ def collect_rollouts_remote(
     gpu="H200",
     cpu=8,
     memory=65536,
-    timeout=3600,
+    timeout=5400,
     volumes={"/vol": vol},
     secrets=[modal.Secret.from_name(SECRET_NAME)],
 )
