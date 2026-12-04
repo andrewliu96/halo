@@ -34,7 +34,7 @@ environment_kwargs:
   sandbox_timeout_s: 2400
   command_timeout_s: 90
   verify_timeout_s: 300
-  max_output_chars: 6000
+  max_output_chars: 3500
   has_diff_shaping: 0.05
   post_edit_verify_shaping: 0.05
   no_tool_use_penalty: 0.2
@@ -114,8 +114,9 @@ episode_timeout: 2400
 # --- Rollout Generation (strictly on-policy temp=1.0, top_p=1.0; generous reasoning room!) ---
 rollout_temperature: 1.0
 rollout_top_p: 1.0
-rollout_max_tokens: 12288
-rollout_max_episode_tokens: 65536
+rollout_max_tokens: 10240
+rollout_max_episode_tokens: 38912
+max_train_row_tokens: 48000
 rollout_stop_tokens: ["<|im_start|>"]
 # Whole-trajectory single-row tokenization (1 row/episode instead of O(T^2) per-turn prefix rows):
 # valid because GuardianCVEEnvironment never rewrites history and carry_reasoning preserves <think> verbatim.
@@ -145,8 +146,8 @@ mask_truncated_completions: false
 
 # --- PEFT LoRA (pure BF16; folds cleanly over NCCL to BF16 vLLM rollout server) ---
 use_peft: true
-lora_r: 64
-lora_alpha: 128
+lora_r: 32
+lora_alpha: 64
 lora_dropout: 0.0
 lora_target_modules:
   - q_proj

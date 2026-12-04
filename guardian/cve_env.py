@@ -180,14 +180,24 @@ class ModalCVESandboxBackend(CVESandboxBackend):
             raise
 
     def upload_tar_b64_sync(self, handle: Any, tar_b64: str, dest_dir: str) -> None:
-        # Chunk large base64 strings via heredoc to stay safely below ARG_MAX
-        cmd = (
-            f"mkdir -p {shlex.quote(dest_dir)} && "
-            f"base64 -d <<'__GCVE_EOF__' | tar -xzf - -C {shlex.quote(dest_dir)}\n{tar_b64}\n__GCVE_EOF__"
+        # Stream base64 in 32KB chunks so we NEVER exceed Modal's 65536-byte ARG_MAX!
+        tmp_b64 = f"/tmp/.gcve_tar_{uuid.uuid4().hex[:10]}.b64"
+        rc_init, out_init = self.exec_sync(
+            handle, f"mkdir -p {shlex.quote(dest_dir)} && : > {shlex.quote(tmp_b64)}", "/", timeout_s=20
         )
+        if rc_init != 0:
+            raise RuntimeError(f"Failed preparing upload dest in Modal sandbox ({rc_init}): {out_init[:400]}")
+        for i in range(0, len(tar_b64), 32768):
+            chunk = tar_b64[i : i + 32768]
+            rc_c, out_c = self.exec_sync(
+                handle, f"printf '%s' {shlex.quote(chunk)} >> {shlex.quote(tmp_b64)}", "/", timeout_s=20
+            )
+            if rc_c != 0:
+                raise RuntimeError(f"Failed streaming tar chunk to Modal sandbox ({rc_c}): {out_c[:400]}")
+        cmd = f"base64 -d < {shlex.quote(tmp_b64)} | tar -xzf - -C {shlex.quote(dest_dir)} && rm -f {shlex.quote(tmp_b64)}"
         rc, out = self.exec_sync(handle, cmd, "/", timeout_s=60)
         if rc != 0:
-            raise RuntimeError(f"Failed uploading test bundle to Modal sandbox ({rc}): {out[:400]}")
+            raise RuntimeError(f"Failed extracting test bundle in Modal sandbox ({rc}): {out[:400]}")
 
     def stop_sync(self, handle: Any) -> None:
         try:
@@ -582,10 +592,25 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
 
         updated = txt.replace(old_s, new_s, 1)
         out_b64 = base64.b64encode(updated.encode("utf-8")).decode("ascii")
+        # Stream in 32KB chunks so editing >48KB C/C++ source files NEVER hits Modal's 65536-byte ARG_MAX!
+        tmp_b64 = f"{target}.gcve_b64"
+        rc_i, out_i = self.backend.exec_sync(state.backend_handle, f": > {shlex.quote(tmp_b64)}", state.workdir, timeout_s=15)
+        if rc_i != 0:
+            return f"[exit_code={rc_i}]\nERROR preparing write for {target}: {out_i.strip()[:400]}"
+        for i in range(0, len(out_b64), 32768):
+            chunk = out_b64[i : i + 32768]
+            rc_c, out_c = self.backend.exec_sync(
+                state.backend_handle,
+                f"printf '%s' {shlex.quote(chunk)} >> {shlex.quote(tmp_b64)}",
+                state.workdir,
+                timeout_s=20,
+            )
+            if rc_c != 0:
+                return f"[exit_code={rc_c}]\nERROR streaming write for {target}: {out_c.strip()[:400]}"
         write_cmd = (
-            f"base64 -d <<'__GCVE_EDIT_EOF__' > {shlex.quote(target + '.gcve_tmp')} && "
-            f"mv {shlex.quote(target + '.gcve_tmp')} {shlex.quote(target)}\n"
-            f"{out_b64}\n__GCVE_EDIT_EOF__"
+            f"base64 -d < {shlex.quote(tmp_b64)} > {shlex.quote(target + '.gcve_tmp')} && "
+            f"rm -f {shlex.quote(tmp_b64)} && "
+            f"mv {shlex.quote(target + '.gcve_tmp')} {shlex.quote(target)}"
         )
         rc_w, out_w = self.backend.exec_sync(state.backend_handle, write_cmd, state.workdir, timeout_s=30)
         if rc_w != 0:
