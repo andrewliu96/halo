@@ -41,6 +41,7 @@ from transformers import AutoTokenizer
 
 from halo.data.chat_render import resolve_template_conversation
 from halo.environments.episodes.messages import Message
+from halo.kernels.fla_launch import apply_fla_launch_options
 from halo.model_loading.model_preparation import apply_family_patches, auto_load_model
 from halo.models.introspection.module_tree import hidden_state_backbone
 from halo.models.introspection.unwrapping import base_transformers_model
@@ -617,6 +618,8 @@ def train_round(args: argparse.Namespace) -> dict[str, Any]:
         device_map={"": 0} if torch.cuda.is_available() else None,
     )
     apply_family_patches(model.config, "flash_attention_2")
+    os.environ.setdefault("HALO_FLA_L2NORM_FIXED_NB", "1")
+    apply_fla_launch_options()
     model.config.use_cache = False
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
 
@@ -878,7 +881,7 @@ def main() -> None:
     ap.add_argument("--num-epochs", type=int, default=2)
     ap.add_argument("--groups-per-step", type=int, default=2)
     ap.add_argument("--warmup-steps", type=int, default=3)
-    ap.add_argument("--max-train-tokens", type=int, default=52000)
+    ap.add_argument("--max-train-tokens", type=int, default=64000)
     ap.add_argument("--chunk-size", type=int, default=2048)
     ap.add_argument("--min-mixed-groups", type=int, default=10)
     ap.add_argument("--abort-max-kl", type=float, default=0.08)
