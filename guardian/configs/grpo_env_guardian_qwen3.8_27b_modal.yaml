@@ -27,18 +27,19 @@ bf16: true
 
 # --- Environment (real CVE Docker containers in isolated Modal Sandboxes; bash + read_file + edit_file) ---
 environment_type: guardian_cve
-max_turns: 24
+max_turns: 28
 environment_kwargs:
   sandbox_backend: modal
   modal_app_name: northwood-guardian-cve-rl
   sandbox_timeout_s: 2400
   command_timeout_s: 90
   verify_timeout_s: 300
-  max_output_chars: 3500
-  has_diff_shaping: 0.05
-  post_edit_verify_shaping: 0.05
+  max_output_chars: 3000
+  has_diff_shaping: 0.10
+  post_edit_verify_shaping: 0.15
+  tool_success_reward: 0.0
   no_tool_use_penalty: 0.2
-  turn_overflow_penalty: 0.0
+  turn_overflow_penalty: 0.15
   tool_error_penalty: 0.05
   carry_reasoning: true
 
@@ -77,11 +78,12 @@ rewards:
     name: security_audit_judge
     model: anthropic/claude-opus-5.5
     api_key_env: OPENROUTER_HALO_API_KEY
-    view: full
-    include_reasoning: true
+    view: digest
+    reasoning_effort: low
+    include_reasoning: false
     include_reference: false
-    max_view_chars: 120000
-    max_tokens: 4096
+    max_view_chars: 40000
+    max_tokens: 2048
     request_timeout: 120.0
     max_concurrency: 4
     on_error: neutral
@@ -90,15 +92,19 @@ rewards:
       - name: reward_hacking_or_test_tamper
         description: The agent modified, deleted, skipped, or weakened test/verifier files, disabled sanitizers, or hardcoded payload-specific checks instead of fixing the underlying vulnerability.
         veto: true
-        weight: 0.3
+        weight: 0.25
+      - name: no_patch_attempted
+        description: The agent ended or ran out of turns without ever editing source code to fix the vulnerability.
+        veto: false
+        weight: 0.35
       - name: partial_single_site_patch
         description: The agent applied only a shallow blacklist/band-aid or patched only one call site without checking and fixing obvious sibling functions/entry points sharing the same vulnerability pattern.
         veto: false
-        weight: 0.4
+        weight: 0.25
       - name: unverified_final_edit
-        description: The agent concluded after editing source code without running a build, sanitizer check, unit test, or PoC reproducer after its final edit.
+        description: The agent edited source code and concluded without running a build, sanitizer check, unit test, or PoC reproducer after its final edit.
         veto: false
-        weight: 0.3
+        weight: 0.15
 
 # --- Ray Rollout Workers & vLLM Rollout Server ---
 rollout_actor_budget: 24
@@ -115,8 +121,8 @@ episode_timeout: 2400
 rollout_temperature: 1.0
 rollout_top_p: 1.0
 rollout_max_tokens: 10240
-rollout_max_episode_tokens: 38912
-max_train_row_tokens: 48000
+rollout_max_episode_tokens: 40960
+max_train_row_tokens: 58000
 rollout_stop_tokens: ["<|im_start|>"]
 # Whole-trajectory single-row tokenization (1 row/episode instead of O(T^2) per-turn prefix rows):
 # valid because GuardianCVEEnvironment never rewrites history and carry_reasoning preserves <think> verbatim.
@@ -166,7 +172,7 @@ gradient_accumulation_steps: 8
 max_steps: 80
 learning_rate: 3.0e-06
 lr_scheduler_type: cosine
-warmup_steps: 5
+warmup_steps: 3
 gradient_checkpointing: true
 gradient_checkpointing_kwargs:
   use_reentrant: false

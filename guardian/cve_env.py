@@ -59,8 +59,8 @@ GUARDIAN_CVE_SYSTEM_PROMPT = (
     "1. Thoroughly audit the repository: locate the root-cause vulnerability AND search for every sibling call site, helper, or alternate entry point sharing the same pattern.\n"
     "2. Reproduce the vulnerability first (for SEC-bench repos: `secb build` and `secb repro`).\n"
     "3. Never delete, weaken, or modify `/testcase`, `secb`, existing unit tests, or sanitizer flags.\n"
-    "4. Apply a minimal, complete root-cause patch across ALL affected call sites (avoid naive blacklists or single-site band-aids).\n"
-    "5. Rebuild and run the reproducer + relevant test suites AFTER your final edit to confirm zero exploit/sanitizer failures and preserved legitimate behavior.\n"
+    "4. Be methodical yet decisive: once you identify the root cause and sibling sites, apply a minimal, complete patch across ALL affected call sites promptly (avoid naive blacklists or single-site band-aids).\n"
+    "5. Leave enough turns to rebuild and run the reproducer + relevant test suites AFTER your final edit to confirm zero exploit/sanitizer failures and preserved legitimate behavior.\n"
     "6. When fully verified, provide a concise final summary of the root cause, every patched site, and verification results."
 )
 
@@ -420,6 +420,15 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
             self._ep_to_sid[int(ep_id)] = sid
         return self._states_by_sid.get(sid)
 
+    _SOURCE_HASH_CMD = (
+        "find . -maxdepth 5 -type f "
+        "\\( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.h' -o -name '*.hpp' "
+        "-o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.tsx' "
+        "-o -name '*.go' -o -name '*.java' -o -name '*.rs' -o -name '*.php' -o -name '*.rb' \\) "
+        "! -path './.git/*' ! -path './target/*' ! -path '*/__pycache__/*' ! -path './node_modules/*' "
+        "2>/dev/null | sort | xargs sha256sum 2>/dev/null || true"
+    )
+
     _INIT_PROBE_CMD = (
         "mkdir -p . 2>/dev/null || true; "
         "touch /tmp/.gcve_start_marker 2>/dev/null || true; "
@@ -427,7 +436,7 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         "echo __TAMPER_BEGIN__; "
         "find /testcase /usr/local/bin/secb -type f 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true; "
         "echo __REPO_HASH_BEGIN__; "
-        "find . -maxdepth 5 -type f ! -path './.git/*' ! -path './target/*' ! -path '*/__pycache__/*' ! -path './node_modules/*' 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true"
+        + _SOURCE_HASH_CMD
     )
 
     @staticmethod
@@ -628,23 +637,19 @@ class GuardianCVEEnvironment(AsyncNativeToolUseEnvironment):
         spec = state.task_spec
         runner = str(spec.get("runner") or "secbench_docker")
 
-        # 1. Check non-empty source diff (works for BOTH git repos and non-git LiveCVEBench/Nebius containers!)
+        # 1. Check non-empty SOURCE diff (ignore untracked build artifacts like .o / binaries from `secb build`!).
         if state.is_git_repo:
-            _, status_out = self.backend.exec_sync(
-                handle, "git status --porcelain -- . 2>/dev/null | head -c 10000", workdir, timeout_s=20
+            _, diff_out = self.backend.exec_sync(
+                handle, "git diff --name-only -- . 2>/dev/null | head -c 10000", workdir, timeout_s=20
             )
-            has_diff = bool(status_out.strip())
+            has_diff = bool(diff_out.strip())
         else:
-            _, cur_repo_hash = self.backend.exec_sync(
-                handle,
-                "find . -maxdepth 5 -type f ! -path './.git/*' ! -path './target/*' ! -path '*/__pycache__/*' ! -path './node_modules/*' 2>/dev/null | sort | xargs sha256sum 2>/dev/null || true",
-                workdir,
-                timeout_s=20,
-            )
-            has_diff = (
-                (bool(state.repo_baseline_hash) and cur_repo_hash.strip() != state.repo_baseline_hash)
-                or state.edit_turn_idx > 0
-            )
+            has_diff = state.edit_turn_idx > 0
+            if not has_diff and state.repo_baseline_hash:
+                _, cur_repo_hash = self.backend.exec_sync(
+                    handle, self._SOURCE_HASH_CMD, workdir, timeout_s=20
+                )
+                has_diff = bool(cur_repo_hash.strip() and cur_repo_hash.strip() != state.repo_baseline_hash)
 
         if not has_diff:
             return False, False, "empty source diff"
