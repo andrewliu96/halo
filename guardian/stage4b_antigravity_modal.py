@@ -268,6 +268,9 @@ def collect_rollouts_remote(
         }
         env_cd4 = build_environment("guardian_cve", {**common_env_cfg, "turn_countdown_window": 4})
         env_cd0 = build_environment("guardian_cve", {**common_env_cfg, "turn_countdown_window": 0})
+        # Pre-resolve Modal App handle once synchronously so 24 concurrent workers never burst AppGetOrCreate
+        env_cd4.backend._get_modal()
+        env_cd0.backend._get_modal()
 
         rollout_cfg = RolloutConfig(
             model_name=run_tag,
