@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Stage 4C Big Risk Round 2: Serve FP32->BF16 merged (base_super + adapter) in Blackwell/Hopper FP8 on HF Jobs 1x H200.
-# Run with: hf jobs run --detach --flavor h200 --timeout 5h --expose-public 8000 --secrets HF_TOKEN -e VLLM_API_KEY=... -e ADAPTER_SUBPATH=...
+# Stage 4C Big Risk Round 2: Serve FP32->BF16 merged (base_super + adapter) in FP8 on HF Jobs 1x H200.
+# Run with private `--expose 8000` (HF Jobs proxy enforces Bearer HF_TOKEN auth before forwarding to port 8000).
 set -euo pipefail
 
 ADAPTER_SUBPATH="${ADAPTER_SUBPATH:-checkpoints/stage4c-antigravity/big-risk-r1-soup}"
 SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-guardian-stage4c-r1}"
-VLLM_API_KEY="${VLLM_API_KEY:?VLLM_API_KEY must be set}"
 STAGE="/outputs/checkpoints/stage4c-antigravity/stage_r1"
 BASE="/tmp/work/models/qwen3.8-27b-super-merged"
 MERGED="/tmp/work/models/qwen3.8-27b-stage4c-merged"
@@ -43,7 +42,6 @@ exec vllm serve "$MERGED" \
   --served-model-name "$SERVED_MODEL_NAME" \
   --host 0.0.0.0 \
   --port 8000 \
-  --api-key "$VLLM_API_KEY" \
   --quantization fp8 \
   --language-model-only \
   --max-model-len 131072 \

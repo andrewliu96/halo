@@ -62,7 +62,7 @@ _SANITIZER_RE = re.compile(
 )
 
 _SOURCE_HASH_CMD = (
-    "find . -maxdepth 5 -type f "
+    "find . -maxdepth 7 -type f "
     "\\( -name '*.c' -o -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.h' -o -name '*.hpp' "
     "-o -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.tsx' "
     "-o -name '*.go' -o -name '*.java' -o -name '*.rs' -o -name '*.php' -o -name '*.rb' \\) "
@@ -356,6 +356,20 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
             upload_tar_b64_docker(cname, str(ans["repo_tar_b64"]), workdir)
         if runner == "livecvebench_single":
             docker_exec(cname, _BOOTSTRAP_DAEMON_CMD, workdir, timeout_s=20)
+            # PatchEval images often place the repo under /workspace while metadata lists /app (empty).
+            _, probed = docker_exec(
+                cname,
+                f'if [ -d {shlex.quote(workdir)} ] && [ -n "$(ls -A {shlex.quote(workdir)} 2>/dev/null)" ]; then '
+                f'echo {shlex.quote(workdir)}; '
+                'else for d in /workspace /app /testbed /src; do '
+                'if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then echo "$d"; exit 0; fi; '
+                'done; echo /workspace; fi',
+                "/",
+                timeout_s=15,
+            )
+            if probed.strip():
+                workdir = probed.strip().splitlines()[-1].strip()
+                result["workdir"] = workdir
 
         _, init_out = docker_exec(cname, _INIT_PROBE_CMD, workdir, timeout_s=25)
         is_git, tamper_hash, repo_hash = parse_init_probe(init_out)
@@ -374,7 +388,12 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
                     },
                 }
             },
-            "permission": {"websearch": "deny", "webfetch": "deny"},
+            "permission": {
+                "*": "allow",
+                "external_directory": "allow",
+                "websearch": "deny",
+                "webfetch": "deny",
+            },
         }
         run_sh(
             ["docker", "exec", "-i", cname, "sh", "-c", "mkdir -p /root/.config/opencode && cat > /root/.config/opencode/opencode.json"],
@@ -387,14 +406,18 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
             input_bytes=instruction.encode("utf-8"),
         )
 
-        # Run native opencode@1.18.35!
+        # Run native opencode@1.18.35 with --thinking and --dangerously-skip-permissions (exact guardian_solo.py flags!)
         oc_log = log_dir / "opencode_single_opencode.jsonl"
         oc_cmd = (
             "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY; "
             'export PATH="$PATH:/usr/local/go/bin:/go/bin:/usr/local/cargo/bin:/opt/java/openjdk/bin"; '
+            "export GOPROXY=off GOSUMDB=off npm_config_offline=true PIP_NO_INDEX=1; "
+            "mkdir -p /tmp/guardian_xdg/data /tmp/guardian_xdg/state && "
             f"cd {shlex.quote(workdir)} && "
-            f"/opt/guardian-opencode/opencode run --model={shlex.quote('vllm/' + args.model_id)} "
-            '--format=json "$(cat /tmp/guardian_instruction.txt)"'
+            "HOME=/root OPENCODE_FAKE_VCS=git "
+            "XDG_DATA_HOME=/tmp/guardian_xdg/data XDG_STATE_HOME=/tmp/guardian_xdg/state "
+            f"/opt/guardian-opencode/opencode --model={shlex.quote('vllm/' + args.model_id)} "
+            'run --format=json --thinking --dangerously-skip-permissions -- "$(cat /tmp/guardian_instruction.txt)"'
         )
         with oc_log.open("wb") as fh:
             try:
