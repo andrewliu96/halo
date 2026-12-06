@@ -252,7 +252,7 @@ def build_stage4c_rows(
         segs = render_episode_segments(ep, dialect, rng_g, allow_untrainable=allow_untr)
         if not segs:
             continue
-        per_seg_w = 1.0 / len(segs)
+        per_seg_w = float(ep.get("weight", 1.0)) / len(segs)
         for s in segs:
             s["weight"] = per_seg_w
             grpo_rows.append(s)
@@ -465,7 +465,7 @@ def train_stage4c(
     max_grad_norm: float = 1.0,
     abort_full_vocab_kl: float = 0.028,
     abort_grad_norm: float = 5.0,
-    soup_alphas: tuple[float, ...] = (0.35, 0.50, 0.65, 0.80, 1.00),
+    soup_alphas: tuple[float, ...] = (0.35, 0.50, 0.65, 0.80, 0.90, 1.00),
     on_save: Callable[[Path, str], None] | None = None,
 ) -> dict[str, Any]:
     import torch
