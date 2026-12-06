@@ -1278,7 +1278,8 @@ def synthesize_one(
     total_usage = {"prompt_tokens": 0, "completion_tokens": 0}
     attempt_errors: list[str] = []
     models_try = [
-        "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
+        "deepseek-ai/DeepSeek-V4-Pro-0813",
         "deepseek-ai/DeepSeek-V4-Pro-0813",
         "deepseek-ai/DeepSeek-V4-Pro-0813",
     ]
