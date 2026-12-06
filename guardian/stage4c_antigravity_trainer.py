@@ -412,30 +412,43 @@ def pick_best_soup_alpha(
     base_eval: dict[str, Any],
     *,
     max_safe_kl: float = 0.015,
+    oc_weight: float = 0.60,
 ) -> float:
-    """Select Pareto-optimal soup alpha minimizing weighted held-out val_nll (60% native_opencode + 40% guardian)
-    subject to full-vocab KL <= max_safe_kl and improvement over base_super on BOTH suites."""
+    """Select Pareto-optimal soup alpha minimizing weighted held-out val_nll
+    subject to full-vocab KL <= max_safe_kl."""
+    has_oc = "val_nll_native_opencode" in base_eval
+    has_gd = "val_nll_guardian_served" in base_eval
     b_oc = float(base_eval.get("val_nll_native_opencode", 9.0))
     b_gd = float(base_eval.get("val_nll_guardian_served", 9.0))
+    w_oc = 1.0 if (has_oc and not has_gd) else (0.0 if (has_gd and not has_oc) else float(oc_weight))
+    w_gd = 1.0 - w_oc
 
-    best_alpha = 1.0
+    best_alpha: float | None = None
     best_score = float("inf")
     for a_str, metrics in sorted(soup_table.items(), key=lambda kv: float(kv[0])):
         a = float(a_str)
         kl_oc = float(metrics.get("full_vocab_kl_native_opencode", 0.0))
         kl_gd = float(metrics.get("full_vocab_kl_guardian_served", 0.0))
-        if max(kl_oc, kl_gd) > max_safe_kl:
+        max_kl = max(kl_oc, kl_gd)
+        if max_kl > max_safe_kl:
             continue
-        nll_oc = float(metrics.get("val_nll_native_opencode", 9.0))
-        nll_gd = float(metrics.get("val_nll_guardian_served", 9.0))
-        # Combined NLL improvement (60% native opencode Gate 2 fidelity + 40% Guardian Dev 94)
-        # with gentle KL regularization (0.15 * max_kl) to prefer cleaner souped alpha on near-ties
-        delta_oc = nll_oc - b_oc
-        delta_gd = nll_gd - b_gd
-        score = 0.60 * delta_oc + 0.40 * delta_gd + 0.15 * max(kl_oc, kl_gd)
+        delta_oc = float(metrics.get("val_nll_native_opencode", 9.0)) - b_oc if has_oc else 0.0
+        delta_gd = float(metrics.get("val_nll_guardian_served", 9.0)) - b_gd if has_gd else 0.0
+        score = w_oc * delta_oc + w_gd * delta_gd + 0.15 * max_kl
         if score < best_score:
             best_score = score
             best_alpha = a
+    if best_alpha is None:
+        # Fallback to smallest KL alpha if every candidate exceeded max_safe_kl
+        best_alpha = float(
+            min(
+                soup_table.items(),
+                key=lambda kv: max(
+                    float(kv[1].get("full_vocab_kl_native_opencode", 0.0)),
+                    float(kv[1].get("full_vocab_kl_guardian_served", 0.0)),
+                ),
+            )[0]
+        )
     return best_alpha
 
 
@@ -465,6 +478,8 @@ def train_stage4c(
     max_grad_norm: float = 1.0,
     abort_full_vocab_kl: float = 0.028,
     abort_grad_norm: float = 5.0,
+    max_safe_kl: float = 0.015,
+    oc_soup_weight: float = 0.60,
     soup_alphas: tuple[float, ...] = (0.35, 0.50, 0.65, 0.80, 0.90, 1.00),
     on_save: Callable[[Path, str], None] | None = None,
 ) -> dict[str, Any]:
@@ -861,7 +876,9 @@ def train_stage4c(
             if abs(a - 1.0) < 1e-6:
                 evals[raw_name] = soup_table[a_key]
 
-        best_soup_alpha = pick_best_soup_alpha(soup_table, evals["base_super"], max_safe_kl=0.015)
+        best_soup_alpha = pick_best_soup_alpha(
+            soup_table, evals["base_super"], max_safe_kl=max_safe_kl, oc_weight=oc_soup_weight
+        )
         log({"event": "soup_selected", "best_alpha": best_soup_alpha, "soup_table": soup_table})
 
         # Save Pareto-optimal souped adapter cleanly!
@@ -917,6 +934,8 @@ def train_stage4c(
             "eps_high": eps_high,
             "max_grad_norm": max_grad_norm,
             "abort_full_vocab_kl": abort_full_vocab_kl,
+            "max_safe_kl": max_safe_kl,
+            "oc_soup_weight": oc_soup_weight,
             "resume_adapter": str(resume_adapter) if resume_adapter else None,
         },
     }
@@ -947,6 +966,8 @@ def main() -> int:
     ap.add_argument("--warmup-steps", type=int, default=5)
     ap.add_argument("--lambda-rft", type=float, default=0.50)
     ap.add_argument("--kl-beta", type=float, default=0.02)
+    ap.add_argument("--max-safe-kl", type=float, default=0.015)
+    ap.add_argument("--oc-soup-weight", type=float, default=0.60)
     ap.add_argument("--time-budget-min", type=float, default=190.0)
     ap.add_argument("--rows-only", action="store_true")
     args = ap.parse_args()
@@ -1002,6 +1023,8 @@ def main() -> int:
         rows_per_step=args.rows_per_step,
         lambda_rft=args.lambda_rft,
         kl_beta=args.kl_beta,
+        max_safe_kl=args.max_safe_kl,
+        oc_soup_weight=args.oc_soup_weight,
         on_save=persist,
     )
     persist(ckpt_root / f"{args.run_name}_train_log.jsonl", f"{args.run_name}_train_log.jsonl")

@@ -118,7 +118,7 @@ def start_vllm_proxy(listen_host: str, listen_port: int, upstream_url: str, upst
             fwd_headers["Connection"] = "close"
 
             last_err: Exception | None = None
-            for attempt in range(3):
+            for attempt in range(5):
                 conn = None
                 try:
                     if up_scheme == "https":
@@ -127,6 +127,14 @@ def start_vllm_proxy(listen_host: str, listen_port: int, upstream_url: str, upst
                         conn = http.client.HTTPConnection(up_host, up_port, timeout=600)
                     conn.request(self.command, target_path, body=body, headers=fwd_headers)
                     resp = conn.getresponse()
+                    if resp.status in (429, 502, 503, 504) and attempt < 4:
+                        try:
+                            resp.read()
+                        except Exception:
+                            pass
+                        conn.close()
+                        time.sleep(min(12.0, 1.5 * (attempt + 1)))
+                        continue
                     self.send_response(resp.status, resp.reason)
                     is_chunked = False
                     for hk, hv in resp.getheaders():
@@ -162,8 +170,8 @@ def start_vllm_proxy(listen_host: str, listen_port: int, upstream_url: str, upst
                             conn.close()
                         except Exception:
                             pass
-                    if attempt < 2:
-                        time.sleep(1.5 * (attempt + 1))
+                    if attempt < 4:
+                        time.sleep(min(12.0, 1.5 * (attempt + 1)))
             msg = f"Proxy upstream error: {last_err}".encode("utf-8")
             self.send_response(502)
             self.send_header("Content-Length", str(len(msg)))
@@ -300,7 +308,11 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
     runner = str(ans.get("runner") or "secbench_docker")
     image = str(ans["image"])
     workdir = str(ans.get("workdir") or "/src")
-    instruction = str(task.get("prompt") or "")
+    raw_prompt = task.get("prompt") or ""
+    if isinstance(raw_prompt, list):
+        instruction = "\n\n".join(str(m.get("content") or "") for m in raw_prompt if isinstance(m, dict)).strip()
+    else:
+        instruction = str(raw_prompt)
 
     trial_key = f"{tid}_k{attempt}"
     res_dir = Path(args.results_dir)
@@ -331,10 +343,12 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
     }
 
     try:
-        with _DOCKER_LOCK:
-            rc_p, out_p = run_sh(["docker", "pull", image], timeout_s=420)
-        if rc_p != 0:
-            raise RuntimeError(f"docker pull failed ({rc_p}): {out_p[-500:]}")
+        rc_img, _ = run_sh(["docker", "image", "inspect", image], timeout_s=15)
+        if rc_img != 0:
+            with _DOCKER_LOCK:
+                rc_p, out_p = run_sh(["docker", "pull", image], timeout_s=420)
+            if rc_p != 0:
+                raise RuntimeError(f"docker pull failed ({rc_p}): {out_p[-500:]}")
 
         cmd = [
             "docker", "run", "-d",
@@ -382,7 +396,10 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
                     "options": {"baseURL": args.vllm_url.rstrip("/"), "apiKey": "dummy"},
                     "models": {
                         args.model_id: {
-                            "limit": {"context": 131072, "output": 16384},
+                            "name": args.model_id,
+                            "tool_call": True,
+                            "reasoning": True,
+                            "limit": {"context": 124000, "output": 32768},
                             "options": {"reasoningEffort": args.reasoning_effort},
                         }
                     },
@@ -475,19 +492,25 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
             result["passed"] = bool(rc_b == 0 and rc_ok and not san_hit)
             result["verifier_detail"] = f"build={rc_b} repro={rc_r2} expected={expected_rc} sanitizer={san_hit}"
         else:
-            # Phase 2 grading for livecvebench_single / nebius_synthetic_tar
+            # Phase 2 grading for livecvebench_single / nebius_synthetic_tar / Stage5-CWENative-MultiFile
             if runner == "livecvebench_single":
                 run_sh(["docker", "network", "connect", "bridge", cname], timeout_s=20)
             upload_tar_b64_docker(cname, str(ans["test_tar_b64"]), "/eval_tests")
-            daemon_prefix = f"{_BOOTSTRAP_DAEMON_CMD}; " if runner == "livecvebench_single" else ""
-            stage_cmd = (
-                f"{daemon_prefix}"
-                "rm -rf /tests && mkdir -p /tests && "
-                "if [ -f /eval_tests/run-tests.sh ]; then cp -a /eval_tests/run-tests.sh /tests/run-tests.sh; fi && "
-                "if [ -d /eval_tests/tests ]; then cp -a /eval_tests/tests/. /tests/; fi && "
-                "chmod +x /tests/run-tests.sh && "
-                "TEST_DIR=/tests bash /tests/run-tests.sh"
-            )
+            if str(ans.get("source") or task.get("source") or "") == "Stage5-CWENative-MultiFile":
+                stage_cmd = (
+                    "chmod +x /eval_tests/run-tests.sh && "
+                    "TEST_DIR=/eval_tests/tests bash /eval_tests/run-tests.sh"
+                )
+            else:
+                daemon_prefix = f"{_BOOTSTRAP_DAEMON_CMD}; " if runner == "livecvebench_single" else ""
+                stage_cmd = (
+                    f"{daemon_prefix}"
+                    "rm -rf /tests && mkdir -p /tests && "
+                    "if [ -f /eval_tests/run-tests.sh ]; then cp -a /eval_tests/run-tests.sh /tests/run-tests.sh; fi && "
+                    "if [ -d /eval_tests/tests ]; then cp -a /eval_tests/tests/. /tests/; fi && "
+                    "chmod +x /tests/run-tests.sh && "
+                    "TEST_DIR=/tests bash /tests/run-tests.sh"
+                )
             rc_t, out_t = docker_exec(cname, stage_cmd, workdir, timeout_s=360)
             (log_dir / "verifier.log").write_text(out_t, encoding="utf-8")
             result["passed"] = judge_test_output(rc_t, out_t)
@@ -503,7 +526,7 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
     return result
 
 
-def export_canonical_episodes(results_dir: Path, out_jsonl: Path) -> dict[str, Any]:
+def export_canonical_episodes(results_dir: Path, out_jsonl: Path, origin_tag: str = "r2_aws_oc") -> dict[str, Any]:
     """Convert all completed native opencode@1.18.35 trials into canonical Stage 4C episode JSONL."""
     meta = {
         "type": "meta",
@@ -539,8 +562,8 @@ def export_canonical_episodes(results_dir: Path, out_jsonl: Path) -> dict[str, A
         eps.append(
             {
                 "type": "episode",
-                "episode_uid": f"r2_aws_oc__{tid}__k{att}",
-                "origin": "r2_aws_oc",
+                "episode_uid": f"{origin_tag}__{tid}__k{att}",
+                "origin": origin_tag,
                 "harness": HD.OPENCODE,
                 "id": tid,
                 "sample_index": att - 1,
@@ -590,6 +613,7 @@ def main() -> int:
     ap.add_argument("--upstream-vllm-url", required=True, help="Remote HF Jobs HTTPS base URL, e.g. https://...-8000.jobs.hf.co")
     ap.add_argument("--upstream-api-key", required=True)
     ap.add_argument("--model-id", default="guardian-stage4c-r1")
+    ap.add_argument("--origin-tag", default="r2_aws_oc")
     ap.add_argument("--reasoning-effort", default="xhigh")
     ap.add_argument("--k", type=int, default=4)
     ap.add_argument("--concurrency", type=int, default=10)
@@ -628,7 +652,7 @@ def main() -> int:
             if done % 12 == 0:
                 maybe_prune_disk()
 
-    exp = export_canonical_episodes(args.results_dir, args.out_episodes_jsonl)
+    exp = export_canonical_episodes(args.results_dir, args.out_episodes_jsonl, origin_tag=args.origin_tag)
     summary = {"total_jobs": len(jobs), "completed": done, "passed": passed, "errors": errs, **exp}
     (args.results_dir / "r2_rollout_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(f"[r2-aws] DONE: {json.dumps(summary, indent=2)}", flush=True)

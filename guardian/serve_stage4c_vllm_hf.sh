@@ -5,7 +5,8 @@ set -euo pipefail
 
 ADAPTER_SUBPATH="${ADAPTER_SUBPATH:-checkpoints/stage4c-antigravity/big-risk-r1-soup}"
 SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-guardian-stage4c-r1}"
-STAGE="/outputs/checkpoints/stage4c-antigravity/stage_r1"
+STAGE_SUBPATH="${STAGE_SUBPATH:-checkpoints/stage4c-antigravity/stage_r1}"
+STAGE="/outputs/${STAGE_SUBPATH}"
 BASE="/tmp/work/models/qwen3.8-27b-super-merged"
 MERGED="/tmp/work/models/qwen3.8-27b-stage4c-merged"
 ADAP="/tmp/work/adapter"
@@ -26,16 +27,21 @@ python3 /tmp/work/overlay/guardian/merge_lora_fp32.py \
   --adapter harness-hub/Qwen3.8-27B-super-adapter \
   --out "$BASE" --device cuda --skip-if-exists
 
-echo "=== [2] Sync & FP32->BF16 merge of ${ADAPTER_SUBPATH} ==="
-hf buckets sync "hf://buckets/northwoodsystems/halo-runs/${ADAPTER_SUBPATH}" "$ADAP"
-ls -lh "$ADAP"
-python3 /tmp/work/overlay/guardian/merge_lora_fp32.py \
-  --base "$BASE" \
-  --adapter "$ADAP" \
-  --out "$MERGED" --device cuda --local-only
+if [ -z "$ADAPTER_SUBPATH" ] || [ "$ADAPTER_SUBPATH" = "NONE" ]; then
+  echo "=== [2] Serving base_super directly (ADAPTER_SUBPATH=${ADAPTER_SUBPATH:-empty}) ==="
+  MERGED="$BASE"
+else
+  echo "=== [2] Sync & FP32->BF16 merge of ${ADAPTER_SUBPATH} ==="
+  hf buckets sync "hf://buckets/northwoodsystems/halo-runs/${ADAPTER_SUBPATH}" "$ADAP"
+  ls -lh "$ADAP"
+  python3 /tmp/work/overlay/guardian/merge_lora_fp32.py \
+    --base "$BASE" \
+    --adapter "$ADAP" \
+    --out "$MERGED" --device cuda --local-only
 
-# Free base_super disk space before vLLM boot
-rm -rf "$BASE"
+  # Free base_super disk space before vLLM boot
+  rm -rf "$BASE"
+fi
 
 echo "=== [3] Launching vLLM FP8 on port 8000 (${SERVED_MODEL_NAME}) ==="
 exec vllm serve "$MERGED" \

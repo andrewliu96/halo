@@ -2,18 +2,20 @@
 # Stage 4C Big Risk (antigravity): Native-OpenCode + Guardian Hybrid GRPO+RFT + Weight-Space Souping on HF Jobs 1x H200.
 set -euo pipefail
 
+CHECKPOINT_GROUP="${CHECKPOINT_GROUP:-stage4c-antigravity}"
 RUN_NAME="${RUN_NAME:-big-risk-r1}"
 FILE_PREFIX="${FILE_PREFIX:-r1}"
 STAGE_SUBDIR="${STAGE_SUBDIR:-stage_r1}"
+PREV_CHAMP_REL="${PREV_CHAMP_REL:-checkpoints/stage4b-antigravity/hybrid-final}"
 LR="${LR:-2.5e-5}"
 KL_BETA="${KL_BETA:-0.02}"
 LAMBDA_RFT="${LAMBDA_RFT:-0.50}"
 TIME_BUDGET_MIN="${TIME_BUDGET_MIN:-190}"
 RESUME_BUCKET_REL="${RESUME_BUCKET_REL:-}"
 
-STAGE="/outputs/checkpoints/stage4c-antigravity/${STAGE_SUBDIR}"
-PREV_CHAMP="/outputs/checkpoints/stage4b-antigravity/hybrid-final"
-BUCKET_URI="hf://buckets/northwoodsystems/halo-runs/checkpoints/stage4c-antigravity"
+STAGE="/outputs/checkpoints/${CHECKPOINT_GROUP}/${STAGE_SUBDIR}"
+PREV_CHAMP="/outputs/${PREV_CHAMP_REL}"
+BUCKET_URI="hf://buckets/northwoodsystems/halo-runs/checkpoints/${CHECKPOINT_GROUP}"
 BASE="/tmp/work/models/qwen3.8-27b-super-merged"
 
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
