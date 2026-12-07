@@ -528,13 +528,18 @@ def hybrid_chunked_backward_one_row(
         kl_tok = (torch.exp(ref_diff) - ref_diff - 1.0).clamp(0.0, kl_clamp_max)
 
         if pool == "grpo":
-            log_ratio = (cur_lp - ref_c).clamp(-10.0, 10.0)
+            log_ratio = (cur_lp - ref_c).clamp(-5.0, 5.0)
             ratio = torch.exp(log_ratio)
             clipped = torch.clamp(ratio, 1.0 - eps_low, 1.0 + eps_high)
-            obj_tok = -torch.minimum(ratio * advantage, clipped * advantage)
+            ppo_obj = -torch.minimum(ratio * advantage, clipped * advantage)
+            if advantage < 0.0:
+                # Dual-Clip PPO (Ye et al. 2020): cap runaway off-policy ratio at 3.0x when A < 0
+                obj_tok = torch.minimum(ppo_obj, torch.full_like(ppo_obj, -3.0 * advantage))
+            else:
+                obj_tok = ppo_obj
             with torch.no_grad():
                 is_clipped = ((advantage > 0.0) & (ratio > 1.0 + eps_high)) | (
-                    (advantage < 0.0) & (ratio < 1.0 - eps_low)
+                    (advantage < 0.0) & ((ratio < 1.0 - eps_low) | (ratio > 3.0))
                 )
                 sum_clip += float(is_clipped.float().sum().item())
         else:

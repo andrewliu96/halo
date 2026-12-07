@@ -699,6 +699,7 @@ def train_stage4c(
     saved_ckpts: dict[str, Any] = {}
     init_entropy: float | None = None
     low_grad_streak = 0
+    high_grad_streak = 0
     high_clip_streak = 0
     low_ent_streak = 0
     skipped_oom = 0
@@ -809,8 +810,12 @@ def train_stage4c(
             else:
                 low_grad_streak = 0
             if step >= 2 and gn > abort_grad_norm:
-                status = "abort_grad_norm_explosion"
-                break
+                high_grad_streak += 1
+                if high_grad_streak >= 3:
+                    status = "abort_grad_norm_explosion"
+                    break
+            else:
+                high_grad_streak = 0
             if mean_clip > 0.35:
                 high_clip_streak += 1
                 if high_clip_streak >= 3:
