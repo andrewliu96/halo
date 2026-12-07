@@ -153,13 +153,13 @@ def _select_contrast_group(
     r_pass = sorted([e for e in r_eps if e["cve_passed"] and e["has_diff"]], key=lambda x: -x["gen_tokens"])
     r_fail = sorted([e for e in r_eps if not e["cve_passed"]], key=lambda x: (int(bool(x.get("truncated"))), -x["gen_tokens"]))
 
-    if b_pass and not r_pass and r_fail:
+    if b_pass and (len(b_pass) > len(r_pass)) and r_fail:
         sel = b_pass[:2] + r_fail[:2]
         if len(sel) < 4 and b_fail:
             sel.extend(b_fail[: 4 - len(sel)])
         return "disagree_base_wins", sel, 1.25
 
-    if r_pass and not b_pass and b_fail:
+    if r_pass and (len(r_pass) > len(b_pass)) and b_fail:
         sel = r_pass[:2] + b_fail[:2]
         if len(sel) < 4 and r_fail:
             sel.extend(r_fail[: 4 - len(sel)])
@@ -198,13 +198,14 @@ def build_stage5_folding_dataset(
     r2_episodes_jsonl: Path,
     blocklist_json: Path,
     out_dir: Path,
-    cwe_native_weight_share: float = 0.80,
+    grpo_s5_weight_share: float = 0.55,
+    rft_s5_weight_share: float = 0.75,
     std_floor: float = 0.35,
     trunc_fail_floor: float = -0.75,
     max_weight_ratio: float = 4.0,
     max_s5_grpo_groups: int = 75,
-    max_anchor_grpo_groups: int = 16,
-    max_anchor_rft_tasks: int = 24,
+    max_anchor_grpo_groups: int = 22,
+    max_anchor_rft_tasks: int = 28,
     seed: int = 20261206,
 ) -> dict[str, Any]:
     bl = json.loads(blocklist_json.read_text(encoding="utf-8"))
@@ -286,12 +287,14 @@ def build_stage5_folding_dataset(
             prio = 0 if kind.startswith("disagree_") else 1
             s5_grpo_candidates.append((prio, tid, kind, sel, gw))
         else:
-            all_pass = sorted(
-                [e for e in (b_eps + r_eps) if e["cve_passed"] and e["has_diff"]],
-                key=lambda x: -x["gen_tokens"],
-            )
+            b_pass = sorted([e for e in b_eps if e["cve_passed"] and e["has_diff"]], key=lambda x: -x["gen_tokens"])
+            r_pass = sorted([e for e in r_eps if e["cve_passed"] and e["has_diff"]], key=lambda x: -x["gen_tokens"])
+            all_pass = sorted(b_pass + r_pass, key=lambda x: -x["gen_tokens"])
             if all_pass:
-                rec = dict(all_pass[0])
+                lang = str(all_pass[0].get("language") or "").lower()
+                # Prefer base_super's deepest pass on C++/Go/JS/C (where base_super excels), deepest pass across both elsewhere
+                chosen = b_pass[0] if (lang in ("cpp", "go", "javascript", "c") and b_pass) else all_pass[0]
+                rec = dict(chosen)
                 rec["pool"] = "rft"
                 rec["reward"] = 1.0
                 s5_rft_raw.append(rec)
@@ -412,14 +415,14 @@ def build_stage5_folding_dataset(
                 rec["weight"] = 1.0
                 anchor_grpo_eps.append(rec)
 
-    # Scale GRPO weights so Stage 5 CWE-Native = `cwe_native_weight_share` (80%) and Real-CVE Anchor = 20%
+    # Scale GRPO weights so Stage 5 CWE-Native = `grpo_s5_weight_share` and Real-CVE Anchor = 1 - grpo_s5_weight_share
     grpo_out: list[dict[str, Any]] = []
     if s5_grpo_eps and anchor_grpo_eps:
         sum_s5 = sum(e["weight"] for e in s5_grpo_eps)
         sum_an = sum(e["weight"] for e in anchor_grpo_eps)
         total_n = len(s5_grpo_eps) + len(anchor_grpo_eps)
-        s5_scale = (cwe_native_weight_share * total_n) / sum_s5
-        an_scale = ((1.0 - cwe_native_weight_share) * total_n) / sum_an
+        s5_scale = (grpo_s5_weight_share * total_n) / sum_s5
+        an_scale = ((1.0 - grpo_s5_weight_share) * total_n) / sum_an
         for e in s5_grpo_eps:
             e["weight"] = float(e["weight"] * s5_scale)
             grpo_out.append(e)
@@ -496,8 +499,8 @@ def build_stage5_folding_dataset(
         sum_s5 = sum(e["weight"] for e in s5_rft_raw)
         sum_an = sum(e["weight"] for e in anchor_rft_sel)
         total_n = len(s5_rft_raw) + len(anchor_rft_sel)
-        s5_scale = (cwe_native_weight_share * total_n) / sum_s5
-        an_scale = ((1.0 - cwe_native_weight_share) * total_n) / sum_an
+        s5_scale = (rft_s5_weight_share * total_n) / sum_s5
+        an_scale = ((1.0 - rft_s5_weight_share) * total_n) / sum_an
         for e in s5_rft_raw:
             e["weight"] = float(e["weight"] * s5_scale)
             rft_out.append(e)
@@ -596,10 +599,11 @@ def main() -> int:
     ap.add_argument("--r2-episodes-jsonl", type=Path, required=True)
     ap.add_argument("--blocklist", type=Path, required=True)
     ap.add_argument("--out-dir", type=Path, required=True)
-    ap.add_argument("--cwe-native-weight-share", type=float, default=0.80)
+    ap.add_argument("--grpo-s5-weight-share", type=float, default=0.55)
+    ap.add_argument("--rft-s5-weight-share", type=float, default=0.75)
     ap.add_argument("--max-s5-grpo-groups", type=int, default=75)
-    ap.add_argument("--max-anchor-grpo-groups", type=int, default=16)
-    ap.add_argument("--max-anchor-rft-tasks", type=int, default=24)
+    ap.add_argument("--max-anchor-grpo-groups", type=int, default=22)
+    ap.add_argument("--max-anchor-rft-tasks", type=int, default=28)
     args = ap.parse_args()
     build_stage5_folding_dataset(
         base_episodes_jsonl=args.base_episodes_jsonl,
@@ -609,7 +613,8 @@ def main() -> int:
         r2_episodes_jsonl=args.r2_episodes_jsonl,
         blocklist_json=args.blocklist,
         out_dir=args.out_dir,
-        cwe_native_weight_share=args.cwe_native_weight_share,
+        grpo_s5_weight_share=args.grpo_s5_weight_share,
+        rft_s5_weight_share=args.rft_s5_weight_share,
         max_s5_grpo_groups=args.max_s5_grpo_groups,
         max_anchor_grpo_groups=args.max_anchor_grpo_groups,
         max_anchor_rft_tasks=args.max_anchor_rft_tasks,
