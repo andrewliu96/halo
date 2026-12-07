@@ -872,14 +872,16 @@ def train_stage4c(
     im_end_id = int(tokenizer.convert_tokens_to_ids("<|im_end|>"))
     tc_toks = tokenizer("<tool_call>", add_special_tokens=False)["input_ids"]
     tool_call_id: int | None = int(tc_toks[0]) if len(tc_toks) == 1 else None
+    ref_h_cache: dict[tuple[str, int], torch.Tensor] = {}
 
-    # Pre-cache ref_hidden (or compute cleanly) for held-out full-vocab KL, contrastive margin & mid-turn EOS evals!
+    # Pre-cache ref_hidden on CPU (~160 MB) for fast repeated full-vocab KL, contrastive margin & mid-turn EOS evals!
     @torch.no_grad()
     def evaluate_suite(
         tag: str,
         include_full_vocab_kl: bool = True,
         kl_max_rows: int = 8,
         cur_model: Any = None,
+        skip_oc_view: bool = False,
     ) -> dict[str, Any]:
         eval_m = cur_model if cur_model is not None else model
         eval_bb, eval_hd = HT._get_backbone_and_head(eval_m)
@@ -890,6 +892,8 @@ def train_stage4c(
 
         for kind, vrows in val_rows.items():
             if not vrows:
+                continue
+            if skip_oc_view and kind == "guardian_opencode_view":
                 continue
             if kind == "val_contrast":
                 ep_nll: dict[str, float] = {}
@@ -986,18 +990,26 @@ def train_stage4c(
                             del lp_v
                         del lf
                     if do_kl and vi < kl_max_rows:
-                        with eval_m.disable_adapter(), torch.autocast("cuda", dtype=torch.bfloat16):
-                            out_r = eval_bb(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
-                            h_ref = (out_r.last_hidden_state if hasattr(out_r, "last_hidden_state") else out_r[0])[0]
                         sub_pos = pos[:: max(1, int(pos.numel() // 1024))] if pos.numel() > 1536 else pos
+                        ckey = (kind, vi)
+                        if ckey in ref_h_cache:
+                            h_ref_sub = ref_h_cache[ckey].to(device=device, dtype=torch.bfloat16)
+                        else:
+                            with eval_m.disable_adapter(), torch.autocast("cuda", dtype=torch.bfloat16):
+                                out_r = eval_bb(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
+                                h_ref = (out_r.last_hidden_state if hasattr(out_r, "last_hidden_state") else out_r[0])[0]
+                                h_ref_sub = h_ref.index_select(0, sub_pos).detach().clone()
+                                ref_h_cache[ckey] = h_ref_sub.cpu()
+                            del out_r, h_ref
+                        h_pol_sub = h_pol.index_select(0, sub_pos)
                         for s in range(0, sub_pos.numel(), 64):
-                            sp = sub_pos[s : s + 64]
+                            e_s = min(s + 64, sub_pos.numel())
                             with torch.autocast("cuda", dtype=torch.bfloat16):
-                                p_log = F.log_softmax(eval_hd(h_ref.index_select(0, sp)).float(), dim=-1)
-                                q_log = F.log_softmax(eval_hd(h_pol.index_select(0, sp)).float(), dim=-1)
+                                p_log = F.log_softmax(eval_hd(h_ref_sub[s:e_s]).float(), dim=-1)
+                                q_log = F.log_softmax(eval_hd(h_pol_sub[s:e_s]).float(), dim=-1)
                             kl_sum += float((p_log.exp() * (p_log - q_log)).sum().item())
-                            kl_tok += int(sp.numel())
-                        del out_r, h_ref
+                            kl_tok += int(e_s - s)
+                        del h_ref_sub, h_pol_sub
                     del out_p, h_pol
                 except torch.OutOfMemoryError:
                     torch.cuda.empty_cache()
@@ -1094,6 +1106,7 @@ def train_stage4c(
     status = "ok"
     saved_ckpts: dict[str, Any] = {}
     init_entropy: float | None = None
+    init_ent_by_group: dict[str, float] = {}
     low_grad_streak = 0
     high_grad_streak = 0
     high_clip_streak = 0
@@ -1246,7 +1259,14 @@ def train_stage4c(
                     break
             else:
                 high_clip_streak = 0
-            if init_entropy and mean_ent < 0.70 * init_entropy:
+            if group_packed_steps:
+                if win_group_id and mean_ent > 0 and win_group_id not in init_ent_by_group:
+                    init_ent_by_group[win_group_id] = mean_ent
+                g_ent_ref = init_ent_by_group.get(win_group_id)
+                ent_collapsed = (mean_ent < 0.12) or (g_ent_ref is not None and mean_ent < 0.65 * g_ent_ref)
+            else:
+                ent_collapsed = bool(init_entropy and mean_ent < 0.70 * init_entropy)
+            if ent_collapsed:
                 low_ent_streak += 1
                 if low_ent_streak >= 3:
                     status = "abort_entropy_collapse"
@@ -1261,7 +1281,8 @@ def train_stage4c(
 
             mid_step = max(2, planned_steps // 2)
             mid_name = f"{run_name}-mid"
-            if mid_name not in saved_ckpts and step == mid_step and not last_row and step < planned_steps:
+            do_mid_save = not (resume_adapter and planned_steps <= 30)
+            if do_mid_save and mid_name not in saved_ckpts and step == mid_step and not last_row and step < planned_steps:
                 ckpt_p, vinfo = save_checkpoint(mid_name)
                 saved_ckpts[mid_name] = {"path": str(ckpt_p), "step": step, **vinfo}
                 evals[mid_name] = evaluate_suite(mid_name, include_full_vocab_kl=True)
@@ -1302,7 +1323,7 @@ def train_stage4c(
         for a in soup_alphas:
             scale_lora_b_from_snapshot(model, b_snapshot, a)
             a_key = f"{a:.2f}"
-            soup_table[a_key] = evaluate_suite(f"{run_name}_soup_{a_key}", include_full_vocab_kl=True)
+            soup_table[a_key] = evaluate_suite(f"{run_name}_soup_{a_key}", include_full_vocab_kl=True, skip_oc_view=True)
             if abs(a - 1.0) < 1e-6:
                 evals[raw_name] = soup_table[a_key]
 
@@ -1340,6 +1361,8 @@ def train_stage4c(
         mid_name = f"{run_name}-mid"
         if mid_name in evals:
             _record_g1(mid_name, evals[mid_name], {"family": "little_risk_mid", "alpha": 1.0})
+        if "resume_start" in evals:
+            _record_g1("resume_start_mid", evals["resume_start"], {"family": "little_risk_mid", "alpha": 1.0})
 
         # `$0` Multi-Checkpoint Gate 1 Shootout vs big-risk-r2-low-kl and lossless r=64 blended soup!
         if br2_soup_dir and (br2_soup_dir / "adapter_model.safetensors").exists():
@@ -1356,7 +1379,7 @@ def train_stage4c(
                 best_br2_sc = -1e9
                 for ba in br2_alphas:
                     scale_lora_b_from_snapshot(model, br2_b_snap, ba)
-                    ev = evaluate_suite(f"br2_low_kl_{ba:.2f}", include_full_vocab_kl=True)
+                    ev = evaluate_suite(f"br2_low_kl_{ba:.2f}", include_full_vocab_kl=True, skip_oc_view=True)
                     evals[f"br2-low-kl@{ba:.2f}"] = ev
                     _record_g1(f"br2-low-kl@{ba:.2f}", ev, {"family": "br2_low_kl", "alpha": ba})
                     sc_val = gate1_shootout[f"br2-low-kl@{ba:.2f}"]["composite_score"]
@@ -1365,7 +1388,7 @@ def train_stage4c(
                         best_br2_a = ba
 
                 # Lossless r=64 (alpha=128) exact weight-space blend: W_base + w1*Delta_LR + w2*Delta_BR2
-                blend_grid = ((0.50, 0.35), (0.65, 0.35), (0.35, 0.50), (0.50, 0.50))
+                blend_grid = ((0.75, 0.35), (1.00, 0.35), (0.50, 0.50), (0.75, 0.50))
                 base_unloaded = model.unload()
                 model_args_64 = ModelArguments(
                     model_name_or_path=str(base_dir),
@@ -1397,7 +1420,7 @@ def train_stage4c(
                         if p.requires_grad:
                             p.data = p.data.to(device=device, dtype=torch.float32)
                     btag = f"blend-lr{w1:.2f}-br2_{w2:.2f}"
-                    ev = evaluate_suite(btag, include_full_vocab_kl=True, cur_model=blend_model)
+                    ev = evaluate_suite(btag, include_full_vocab_kl=True, cur_model=blend_model, skip_oc_view=True)
                     evals[btag] = ev
                     _record_g1(btag, ev, {"family": "blended_r64", "w1_lr": w1, "w2_br2": w2})
 
