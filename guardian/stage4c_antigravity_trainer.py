@@ -82,9 +82,22 @@ def build_stage4c_rows(
     pure_guardian_grpo_oc_share: float = 0.25,
     guardian_rft_oc_share: float = 0.3334,
     rows_per_step: int = 6,
+    group_packed_steps: bool = False,
+    episode_token_norm: bool = False,
+    allow_untrainable_neg: bool = True,
+    epochs: int = 1,
     seed: int = 20261206,
 ) -> dict[str, Any]:
-    """Build served-context segments supporting BOTH native opencode and Guardian episodes cleanly."""
+    """Build served-context segments supporting BOTH native opencode and Guardian episodes cleanly.
+
+    Stage 5B v2 enhancements (opt-in via flags, 100% backward compatible):
+      - `group_packed_steps=True`: pack all segments of each complete task group into one atomic
+        optimizer step so `sum(w * A) == 0` holds per step (critical at `lambda_rft=0.0`).
+      - `episode_token_norm=True`: store `ep_total_active_tokens` and keep `weight = ep_weight`
+        so every supervised token in an episode gets identical gradient weight (no 10x stop-turn bias).
+      - `allow_untrainable_neg=False`: mask out truncated/malformed turns even on negative episodes.
+      - Loads optional `{file_prefix}_val_contrast_episodes.jsonl` for held-out pass-vs-fail margin.
+    """
     import torch
     from transformers import AutoTokenizer
 
@@ -93,6 +106,8 @@ def build_stage4c_rows(
     grpo_eps, meta_g = _load_jsonl_with_meta(data_dir / f"{file_prefix}_grpo_episodes.jsonl")
     rft_eps, meta_r = _load_jsonl_with_meta(data_dir / f"{file_prefix}_rft_episodes.jsonl")
     val_eps, _meta_v = _load_jsonl_with_meta(data_dir / f"{file_prefix}_val_episodes.jsonl")
+    val_contrast_path = data_dir / f"{file_prefix}_val_contrast_episodes.jsonl"
+    val_contrast_eps, _meta_vc = _load_jsonl_with_meta(val_contrast_path) if val_contrast_path.exists() else ([], {})
 
     guardian_tools = meta_g.get("tools") or meta_r.get("tools")
     opencode_tools = meta_g.get("opencode_tools") or meta_r.get("opencode_tools") or D4C.OPENCODE_TOOLS_FULL
@@ -216,8 +231,11 @@ def build_stage4c_rows(
                         "input_ids": torch.tensor(ids, dtype=torch.int32),
                         "loss_mask": torch.tensor(mask, dtype=torch.bool),
                         "segment": (a, b),
+                        "total_turns": n_turns,
                         "dialect": target_dialect,
                         "native_harness": ep.get("harness") or HD.GUARDIAN,
+                        "policy_origin": ep.get("policy_origin") or "base_super",
+                        "group_id": ep.get("group_id") or ep["id"],
                         "episode_uid": ep["episode_uid"],
                         "task_id": ep["id"],
                         "source": ep["source"],
@@ -236,30 +254,45 @@ def build_stage4c_rows(
 
     # Dialect selection for pure-Guardian groups/RFT (cross-harness GRPO groups already have group_dialect="opencode")
     pure_gd_grpo_items = [(e["id"], e["language"]) for e in grpo_eps if e.get("group_dialect") == HD.GUARDIAN]
-    flip_grpo_tasks = HT._select_opencode_ids(pure_gd_grpo_items, pure_guardian_grpo_oc_share, seed + 11)
+    flip_grpo_tasks = (
+        HT._select_opencode_ids(pure_gd_grpo_items, pure_guardian_grpo_oc_share, seed + 11)
+        if pure_guardian_grpo_oc_share > 0.0
+        else set()
+    )
     gd_rft_items = [(e["id"], e["language"]) for e in rft_eps if (e.get("harness") or HD.GUARDIAN) == HD.GUARDIAN]
-    flip_rft_tasks = HT._select_opencode_ids(gd_rft_items, guardian_rft_oc_share, seed + 22)
+    flip_rft_tasks = (
+        HT._select_opencode_ids(gd_rft_items, guardian_rft_oc_share, seed + 22)
+        if guardian_rft_oc_share > 0.0
+        else set()
+    )
 
     rng_g = random.Random(seed + 101)
     rng_r = random.Random(seed + 202)
     t0 = time.time()
 
     grpo_rows: list[dict[str, Any]] = []
+    grpo_eps_built_by_group: dict[str, list[list[dict[str, Any]]]] = {}
     for idx, ep in enumerate(grpo_eps):
         gd = ep.get("group_dialect") or HD.GUARDIAN
         dialect = HD.OPENCODE if (gd == HD.OPENCODE or ep["id"] in flip_grpo_tasks) else HD.GUARDIAN
-        allow_untr = float(ep["advantage"]) < 0.0
+        allow_untr = allow_untrainable_neg and (float(ep["advantage"]) < 0.0)
         segs = render_episode_segments(ep, dialect, rng_g, allow_untrainable=allow_untr)
         if not segs:
             continue
-        per_seg_w = float(ep.get("weight", 1.0)) / len(segs)
+        ep_act_toks = sum(int(s["loss_mask"][1:].sum().item()) for s in segs)
+        if ep_act_toks <= 0:
+            continue
+        ep_w = float(ep.get("weight", 1.0))
         for s in segs:
-            s["weight"] = per_seg_w
+            s["ep_total_active_tokens"] = ep_act_toks
+            s["weight"] = ep_w if episode_token_norm else (ep_w / len(segs))
             grpo_rows.append(s)
+        gid = str(ep.get("group_id") or ep["id"])
+        grpo_eps_built_by_group.setdefault(gid, []).append(segs)
         if (idx + 1) % 30 == 0:
             print(f"[rows] GRPO {idx + 1}/{len(grpo_eps)} eps -> {len(grpo_rows)} segs ({time.time() - t0:.0f}s)", flush=True)
 
-    if grpo_rows:
+    if grpo_rows and not group_packed_steps:
         g_scale = len(grpo_rows) / sum(r["weight"] for r in grpo_rows)
         for r in grpo_rows:
             r["weight"] *= g_scale
@@ -272,14 +305,18 @@ def build_stage4c_rows(
         segs = render_episode_segments(ep, dialect, rng_r, allow_untrainable=False)
         if not segs:
             continue
-        per_seg_w = float(ep["weight"]) / len(segs)
+        ep_act_toks = sum(int(s["loss_mask"][1:].sum().item()) for s in segs)
+        if ep_act_toks <= 0:
+            continue
+        ep_w = float(ep["weight"])
         for s in segs:
-            s["weight"] = per_seg_w
+            s["ep_total_active_tokens"] = ep_act_toks
+            s["weight"] = ep_w if episode_token_norm else (ep_w / len(segs))
             rft_rows.append(s)
         if (idx + 1) % 30 == 0:
             print(f"[rows] RFT {idx + 1}/{len(rft_eps)} eps -> {len(rft_rows)} segs ({time.time() - t0:.0f}s)", flush=True)
 
-    if rft_rows:
+    if rft_rows and not group_packed_steps:
         r_scale = len(rft_rows) / sum(r["weight"] for r in rft_rows)
         for r in rft_rows:
             r["weight"] *= r_scale
@@ -291,39 +328,94 @@ def build_stage4c_rows(
         txt = tok.decode(sup_ids, skip_special_tokens=False)
         assert "<tool_response>" not in txt and "</tool_response>" not in txt
 
-    # Dynamic proportional interleaving so EVERY step has BOTH GRPO and RFT rows
-    rng_shuf = random.Random(seed + 303)
-    rng_shuf.shuffle(grpo_rows)
-    rng_shuf.shuffle(rft_rows)
     train_rows: list[dict[str, Any]] = []
-    gi, ri = 0, 0
-    while gi < len(grpo_rows) or ri < len(rft_rows):
-        rem_g, rem_r = len(grpo_rows) - gi, len(rft_rows) - ri
-        rem_tot = rem_g + rem_r
-        cur_bs = min(rows_per_step, rem_tot)
-        want_g = min(rem_g, int(round(cur_bs * (rem_g / rem_tot))))
-        if rem_g > 0 and rem_r > 0 and cur_bs >= 2:
-            want_g = max(1, min(cur_bs - 1, want_g))
-        want_r = min(rem_r, cur_bs - want_g)
-        while want_g + want_r < cur_bs:
-            if rem_g - want_g > 0:
-                want_g += 1
-            elif rem_r - want_r > 0:
-                want_r += 1
-            else:
-                break
-        train_rows.extend(grpo_rows[gi : gi + want_g] + rft_rows[ri : ri + want_r])
-        gi += want_g
-        ri += want_r
+    planned_steps_built = 0
+    if group_packed_steps:
+        assert not rft_rows, "group_packed_steps expects 0 RFT rows (pure contrastive GRPO)"
+        # Re-verify every built group has >=1 built pos AND >=1 built neg, recompute exact zero-sum advantages
+        clean_groups: list[tuple[str, list[dict[str, Any]]]] = []
+        dropped_unbalanced = 0
+        for gid, ep_seg_lists in sorted(grpo_eps_built_by_group.items()):
+            pos_eps = [sl for sl in ep_seg_lists if sl[0]["reward"] > 0.5]
+            neg_eps = [sl for sl in ep_seg_lists if sl[0]["reward"] < 0.5]
+            if not pos_eps or not neg_eps:
+                dropped_unbalanced += 1
+                continue
+            w_g = float(ep_seg_lists[0][0]["weight"])
+            pos_adv = 1.0 / float(len(pos_eps))
+            neg_adv = -1.0 / float(len(neg_eps))
+            g_rows: list[dict[str, Any]] = []
+            for sl in pos_eps:
+                for s in sl:
+                    s["advantage"] = pos_adv
+                    s["weight"] = w_g if episode_token_norm else (w_g / len(sl))
+                    g_rows.append(s)
+            for sl in neg_eps:
+                for s in sl:
+                    s["advantage"] = neg_adv
+                    s["weight"] = w_g if episode_token_norm else (w_g / len(sl))
+                    g_rows.append(s)
+            # Mathematical zero-sum verification on exact built token weights
+            adv_sum = sum(
+                (r["weight"] * (int(r["loss_mask"][1:].sum().item()) / float(r["ep_total_active_tokens"])) * r["advantage"])
+                if episode_token_norm
+                else (r["weight"] * r["advantage"])
+                for r in g_rows
+            )
+            assert abs(adv_sum) < 1e-6, f"Group {gid} failed zero-sum after build: {adv_sum}"
+            clean_groups.append((gid, g_rows))
+        stats["dropped_unbalanced_groups"] = dropped_unbalanced
+        stats["clean_packed_groups"] = len(clean_groups)
+
+        step_idx = 0
+        for ep_i in range(max(1, int(epochs))):
+            rng_ep = random.Random(seed + 303 + ep_i * 97)
+            order = list(clean_groups)
+            rng_ep.shuffle(order)
+            for gid, g_rows in order:
+                for r in g_rows:
+                    row_copy = dict(r)
+                    row_copy["step_group_idx"] = step_idx
+                    row_copy["epoch"] = ep_i + 1
+                    train_rows.append(row_copy)
+                step_idx += 1
+        planned_steps_built = step_idx
+    else:
+        # Dynamic proportional interleaving so EVERY step has BOTH GRPO and RFT rows
+        rng_shuf = random.Random(seed + 303)
+        rng_shuf.shuffle(grpo_rows)
+        rng_shuf.shuffle(rft_rows)
+        gi, ri = 0, 0
+        while gi < len(grpo_rows) or ri < len(rft_rows):
+            rem_g, rem_r = len(grpo_rows) - gi, len(rft_rows) - ri
+            rem_tot = rem_g + rem_r
+            cur_bs = min(rows_per_step, rem_tot)
+            want_g = min(rem_g, int(round(cur_bs * (rem_g / rem_tot))))
+            if rem_g > 0 and rem_r > 0 and cur_bs >= 2:
+                want_g = max(1, min(cur_bs - 1, want_g))
+            want_r = min(rem_r, cur_bs - want_g)
+            while want_g + want_r < cur_bs:
+                if rem_g - want_g > 0:
+                    want_g += 1
+                elif rem_r - want_r > 0:
+                    want_r += 1
+                else:
+                    break
+            train_rows.extend(grpo_rows[gi : gi + want_g] + rft_rows[ri : ri + want_r])
+            gi += want_g
+            ri += want_r
+        planned_steps_built = math.ceil(len(train_rows) / rows_per_step)
 
     # Held-out Validation Rows:
-    #   1. native_opencode (4 genuine real-Docker opencode@1.18.35 real-CVE tasks)
+    #   1. native_opencode (genuine real-Docker opencode@1.18.35 tasks)
     #   2. guardian_served (8 Guardian real-CVE tasks, 3-segment served-context)
     #   3. guardian_opencode_view (same 8 Guardian tasks in opencode_view)
+    #   4. val_contrast (optional held-out paired pass+fail native OpenCode groups for contrastive margin)
     val_rows: dict[str, list[dict[str, Any]]] = {
         "native_opencode": [],
         "guardian_served": [],
         "guardian_opencode_view": [],
+        "val_contrast": [],
     }
     rng_v = random.Random(seed + 404)
     for ep in val_eps:
@@ -338,7 +430,13 @@ def build_stage4c_rows(
                 if res and res[2] == "ok":
                     ids, mask, _ = res
                     val_rows["native_opencode"].append(
-                        {"input_ids": torch.tensor(ids, dtype=torch.int32), "loss_mask": torch.tensor(mask, dtype=torch.bool), "task_id": ep["id"]}
+                        {
+                            "input_ids": torch.tensor(ids, dtype=torch.int32),
+                            "loss_mask": torch.tensor(mask, dtype=torch.bool),
+                            "task_id": ep["id"],
+                            "segment": (a, b),
+                            "total_turns": n_turns,
+                        }
                     )
         else:
             for a, b in bounds:
@@ -347,7 +445,13 @@ def build_stage4c_rows(
                 if res and res[2] == "ok":
                     ids, mask, _ = res
                     val_rows["guardian_served"].append(
-                        {"input_ids": torch.tensor(ids, dtype=torch.int32), "loss_mask": torch.tensor(mask, dtype=torch.bool), "task_id": ep["id"]}
+                        {
+                            "input_ids": torch.tensor(ids, dtype=torch.int32),
+                            "loss_mask": torch.tensor(mask, dtype=torch.bool),
+                            "task_id": ep["id"],
+                            "segment": (a, b),
+                            "total_turns": n_turns,
+                        }
                     )
             oc_msgs = HD.opencode_view(ep["messages"], ep.get("workdir") or "/src")
             for a, b in bounds:
@@ -356,8 +460,31 @@ def build_stage4c_rows(
                 if res and res[2] == "ok":
                     ids, mask, _ = res
                     val_rows["guardian_opencode_view"].append(
-                        {"input_ids": torch.tensor(ids, dtype=torch.int32), "loss_mask": torch.tensor(mask, dtype=torch.bool), "task_id": ep["id"]}
+                        {
+                            "input_ids": torch.tensor(ids, dtype=torch.int32),
+                            "loss_mask": torch.tensor(mask, dtype=torch.bool),
+                            "task_id": ep["id"],
+                            "segment": (a, b),
+                            "total_turns": n_turns,
+                        }
                     )
+
+    for ep in val_contrast_eps:
+        har = ep.get("harness") or HD.OPENCODE
+        segs = render_episode_segments(ep, har, rng_v, allow_untrainable=False)
+        for s in segs:
+            val_rows["val_contrast"].append(
+                {
+                    "input_ids": s["input_ids"],
+                    "loss_mask": s["loss_mask"],
+                    "task_id": ep["id"],
+                    "group_id": ep.get("group_id") or ep["id"],
+                    "episode_uid": ep["episode_uid"],
+                    "reward": float(ep["reward"]),
+                    "segment": s["segment"],
+                    "total_turns": s["total_turns"],
+                }
+            )
 
     out_dir.mkdir(parents=True, exist_ok=True)
     torch.save({"rows": train_rows, "val_rows": val_rows}, out_dir / "stage4c_rows.pt")
@@ -368,8 +495,11 @@ def build_stage4c_rows(
         "status": "ok",
         "build_s": round(time.time() - t0, 1),
         "total_rows": len(train_rows),
-        "planned_steps": math.ceil(len(train_rows) / rows_per_step),
+        "planned_steps": planned_steps_built,
         "rows_per_step": rows_per_step,
+        "group_packed_steps": group_packed_steps,
+        "episode_token_norm": episode_token_norm,
+        "epochs": epochs,
         "row_stats": stats,
         "rows_by_pool": {
             "grpo": sum(1 for r in train_rows if r["pool"] == "grpo"),
@@ -407,15 +537,101 @@ def scale_lora_b_from_snapshot(model: Any, b_snapshot: dict[str, Any], alpha: fl
                 param.copy_(b_snapshot[name].to(device=param.device, dtype=param.dtype) * float(alpha))
 
 
+def score_gate1_candidate(
+    metrics: dict[str, Any],
+    base_eval: dict[str, Any],
+    *,
+    max_safe_kl: float = 0.006,
+    max_nll_regression: float = 0.005,
+    max_eos_prob_increase: float = 0.002,
+    min_tc_logp_delta: float = -0.05,
+    oc_weight: float = 0.85,
+) -> dict[str, Any]:
+    """Evaluate a single Gate 1 candidate against base_super on KL, contrastive margin, NLL, and mid-turn EOS."""
+    kl_oc = float(metrics.get("full_vocab_kl_native_opencode", 0.0))
+    kl_gd = float(metrics.get("full_vocab_kl_guardian_served", 0.0))
+    max_kl = max(kl_oc, kl_gd)
+
+    has_oc = "val_nll_native_opencode" in base_eval and "val_nll_native_opencode" in metrics
+    has_gd = "val_nll_guardian_served" in base_eval and "val_nll_guardian_served" in metrics
+    delta_nll_oc = (float(metrics["val_nll_native_opencode"]) - float(base_eval["val_nll_native_opencode"])) if has_oc else 0.0
+    delta_nll_gd = (float(metrics["val_nll_guardian_served"]) - float(base_eval["val_nll_guardian_served"])) if has_gd else 0.0
+
+    has_cm = "val_contrast_margin" in base_eval and "val_contrast_margin" in metrics
+    cm_delta = (float(metrics["val_contrast_margin"]) - float(base_eval["val_contrast_margin"])) if has_cm else 0.0
+    base_pg = base_eval.get("val_contrast_per_group") or {}
+    cand_pg = metrics.get("val_contrast_per_group") or {}
+    group_wins = sum(1 for gid, bm in base_pg.items() if gid in cand_pg and float(cand_pg[gid]) > float(bm))
+    group_total = len(base_pg)
+
+    tc_delta = (
+        float(metrics["mid_turn_tool_call_logp"]) - float(base_eval["mid_turn_tool_call_logp"])
+        if ("mid_turn_tool_call_logp" in base_eval and "mid_turn_tool_call_logp" in metrics)
+        else 0.0
+    )
+    eos_delta = (
+        float(metrics["mid_turn_im_end_prob"]) - float(base_eval["mid_turn_im_end_prob"])
+        if ("mid_turn_im_end_prob" in base_eval and "mid_turn_im_end_prob" in metrics)
+        else 0.0
+    )
+
+    kl_ok = max_kl <= max_safe_kl
+    nll_ok = (delta_nll_oc <= max_nll_regression) and (delta_nll_gd <= max_nll_regression)
+    eos_ok = (eos_delta <= max_eos_prob_increase) and (tc_delta >= min_tc_logp_delta)
+    margin_ok = (cm_delta > 0.0) if has_cm else True
+    passes_all = kl_ok and nll_ok and eos_ok and margin_ok
+
+    # Higher composite_score is better
+    w_oc = 1.0 if (has_oc and not has_gd) else (0.0 if (has_gd and not has_oc) else float(oc_weight))
+    w_gd = 1.0 - w_oc
+    nll_gain = -(w_oc * delta_nll_oc + w_gd * delta_nll_gd)
+    if has_cm:
+        composite = cm_delta - 0.5 * max(0.0, delta_nll_oc) - 0.5 * max(0.0, delta_nll_gd) - 0.25 * max_kl
+    else:
+        composite = nll_gain - 0.15 * max_kl
+
+    return {
+        "passes_all": passes_all,
+        "kl_ok": kl_ok,
+        "nll_ok": nll_ok,
+        "eos_ok": eos_ok,
+        "margin_ok": margin_ok,
+        "max_kl": round(max_kl, 6),
+        "delta_nll_oc": round(delta_nll_oc, 5),
+        "delta_nll_gd": round(delta_nll_gd, 5),
+        "val_contrast_margin_delta": round(cm_delta, 5),
+        "val_contrast_group_wins": f"{group_wins}/{group_total}" if group_total else "n/a",
+        "mid_turn_tool_call_logp_delta": round(tc_delta, 5),
+        "mid_turn_im_end_prob_delta": round(eos_delta, 6),
+        "composite_score": round(composite, 6),
+    }
+
+
 def pick_best_soup_alpha(
     soup_table: dict[str, dict[str, Any]],
     base_eval: dict[str, Any],
     *,
     max_safe_kl: float = 0.015,
     oc_weight: float = 0.60,
+    contrastive_soup: bool = False,
 ) -> float:
-    """Select Pareto-optimal soup alpha minimizing weighted held-out val_nll
-    subject to full-vocab KL <= max_safe_kl."""
+    """Select Pareto-optimal soup alpha (contrastive-margin-first in Little Risk mode, val_nll otherwise)."""
+    if contrastive_soup and "val_contrast_margin" in base_eval:
+        scored = [
+            (float(a_str), score_gate1_candidate(metrics, base_eval, max_safe_kl=max_safe_kl, oc_weight=oc_weight))
+            for a_str, metrics in sorted(soup_table.items(), key=lambda kv: float(kv[0]))
+        ]
+        passing = [x for x in scored if x[1]["passes_all"]]
+        if passing:
+            return max(passing, key=lambda x: x[1]["composite_score"])[0]
+        kl_nll_ok = [x for x in scored if x[1]["kl_ok"] and x[1]["nll_ok"] and x[1]["eos_ok"]]
+        if kl_nll_ok:
+            return max(kl_nll_ok, key=lambda x: x[1]["composite_score"])[0]
+        kl_ok = [x for x in scored if x[1]["kl_ok"]]
+        if kl_ok:
+            return max(kl_ok, key=lambda x: x[1]["composite_score"])[0]
+        return min(scored, key=lambda x: x[1]["max_kl"])[0]
+
     has_oc = "val_nll_native_opencode" in base_eval
     has_gd = "val_nll_guardian_served" in base_eval
     b_oc = float(base_eval.get("val_nll_native_opencode", 9.0))
@@ -439,7 +655,6 @@ def pick_best_soup_alpha(
             best_score = score
             best_alpha = a
     if best_alpha is None:
-        # Fallback to smallest KL alpha if every candidate exceeded max_safe_kl
         best_alpha = float(
             min(
                 soup_table.items(),
@@ -450,6 +665,32 @@ def pick_best_soup_alpha(
             )[0]
         )
     return best_alpha
+
+
+def build_concat_r64_state(
+    lr_state: dict[str, Any],
+    br2_state: dict[str, Any],
+    w1: float,
+    w2: float,
+) -> dict[str, Any]:
+    """Exact lossless r=64 (alpha=128) LoRA concatenation for W_base + w1*Delta_LR + w2*Delta_BR2.
+
+    Both input adapters must share scale = alpha/r (e.g. 64/32 == 2.0 == 128/64).
+    """
+    import torch
+
+    out: dict[str, Any] = {}
+    for k, v1 in lr_state.items():
+        if k not in br2_state:
+            raise KeyError(f"Key mismatch in concat soup: {k}")
+        v2 = br2_state[k]
+        if "lora_A" in k:
+            out[k] = torch.cat([v1.float(), v2.float()], dim=0)
+        elif "lora_B" in k:
+            out[k] = torch.cat([v1.float() * float(w1), v2.float() * float(w2)], dim=1)
+        else:
+            out[k] = v1.clone()
+    return out
 
 
 # ----------------------------- Main Stage 4C Training Loop -----------------------------
@@ -464,6 +705,11 @@ def train_stage4c(
     parity_jsonl: Path | None = None,
     resume_adapter: Path | None = None,
     prev_champion_dir: Path | None = None,
+    behavior_adapters: dict[str, Path] | None = None,
+    br2_soup_dir: Path | None = None,
+    group_packed_steps: bool = False,
+    episode_token_norm: bool = False,
+    contrastive_soup: bool = False,
     time_budget_min: float = 190.0,
     lr: float = 2.5e-5,
     lr_floor_frac: float = 0.10,
@@ -607,12 +853,99 @@ def train_stage4c(
         model.train()
         return out_lp
 
-    # Pre-cache ref_hidden (or compute cleanly) for held-out full-vocab KL evals!
     @torch.no_grad()
-    def evaluate_suite(tag: str, include_full_vocab_kl: bool = True, kl_max_rows: int = 8) -> dict[str, Any]:
+    def compute_active_logps(ids: torch.Tensor, pos: torch.Tensor, tgt: torch.Tensor, chunk: int = 2048) -> torch.Tensor:
         model.eval()
+        attn = torch.ones_like(ids)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            out = backbone(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
+            h = (out.last_hidden_state if hasattr(out, "last_hidden_state") else out[0])[0]
+            h_act = h.index_select(0, pos)
+            out_lp = torch.empty(tgt.numel(), dtype=torch.float32, device=device)
+            for s in range(0, tgt.numel(), chunk):
+                e = min(s + chunk, tgt.numel())
+                out_lp[s:e] = -F.cross_entropy(head(h_act[s:e]).float(), tgt[s:e], reduction="none")
+        del attn, out, h, h_act
+        model.train()
+        return out_lp
+
+    im_end_id = int(tokenizer.convert_tokens_to_ids("<|im_end|>"))
+    tc_toks = tokenizer("<tool_call>", add_special_tokens=False)["input_ids"]
+    tool_call_id: int | None = int(tc_toks[0]) if len(tc_toks) == 1 else None
+
+    # Pre-cache ref_hidden (or compute cleanly) for held-out full-vocab KL, contrastive margin & mid-turn EOS evals!
+    @torch.no_grad()
+    def evaluate_suite(
+        tag: str,
+        include_full_vocab_kl: bool = True,
+        kl_max_rows: int = 8,
+        cur_model: Any = None,
+    ) -> dict[str, Any]:
+        eval_m = cur_model if cur_model is not None else model
+        eval_bb, eval_hd = HT._get_backbone_and_head(eval_m)
+        eval_m.eval()
         res: dict[str, Any] = {}
+        mid_tc_logp_sum, mid_tc_cnt = 0.0, 0
+        mid_eos_prob_sum, mid_eos_cnt = 0.0, 0
+
         for kind, vrows in val_rows.items():
+            if not vrows:
+                continue
+            if kind == "val_contrast":
+                ep_nll: dict[str, float] = {}
+                ep_tok: dict[str, int] = {}
+                ep_meta: dict[str, tuple[str, float]] = {}
+                for r in vrows:
+                    ids = r["input_ids"].to(device, dtype=torch.long)
+                    mask = r["loss_mask"].to(device)
+                    pos = torch.nonzero(mask[1:], as_tuple=False).squeeze(-1)
+                    if pos.numel() == 0:
+                        continue
+                    tgt = ids[pos + 1]
+                    attn = torch.ones_like(ids)
+                    try:
+                        with torch.autocast("cuda", dtype=torch.bfloat16):
+                            out_p = eval_bb(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
+                            h_pol = (out_p.last_hidden_state if hasattr(out_p, "last_hidden_state") else out_p[0])[0]
+                        uid = str(r["episode_uid"])
+                        ep_meta[uid] = (str(r["group_id"]), float(r["reward"]))
+                        for s in range(0, pos.numel(), 2048):
+                            e = min(s + 2048, pos.numel())
+                            with torch.autocast("cuda", dtype=torch.bfloat16):
+                                logits = eval_hd(h_pol.index_select(0, pos[s:e]))
+                            ep_nll[uid] = ep_nll.get(uid, 0.0) + float(
+                                F.cross_entropy(logits.float(), tgt[s:e], reduction="sum").item()
+                            )
+                            ep_tok[uid] = ep_tok.get(uid, 0) + int(e - s)
+                        del out_p, h_pol
+                    except torch.OutOfMemoryError:
+                        torch.cuda.empty_cache()
+                    del ids, mask, pos, tgt, attn
+                by_gid_p: dict[str, list[float]] = {}
+                by_gid_n: dict[str, list[float]] = {}
+                for uid, (gid, rw) in ep_meta.items():
+                    if ep_tok.get(uid, 0) <= 0:
+                        continue
+                    mean_lp = -ep_nll[uid] / float(ep_tok[uid])
+                    if rw > 0.5:
+                        by_gid_p.setdefault(gid, []).append(mean_lp)
+                    else:
+                        by_gid_n.setdefault(gid, []).append(mean_lp)
+                per_group_margin: dict[str, float] = {}
+                all_p, all_n = [], []
+                for gid in sorted(set(by_gid_p) & set(by_gid_n)):
+                    mp = statistics.mean(by_gid_p[gid])
+                    mn = statistics.mean(by_gid_n[gid])
+                    per_group_margin[gid] = round(mp - mn, 5)
+                    all_p.append(mp)
+                    all_n.append(mn)
+                if per_group_margin:
+                    res["val_contrast_margin"] = round(statistics.mean(per_group_margin.values()), 5)
+                    res["val_contrast_pass_logp"] = round(statistics.mean(all_p), 5)
+                    res["val_contrast_fail_logp"] = round(statistics.mean(all_n), 5)
+                    res["val_contrast_per_group"] = per_group_margin
+                continue
+
             nll_sum, tok_cnt = 0.0, 0
             kl_sum, kl_tok = 0.0, 0
             do_kl = include_full_vocab_kl and kind in ("native_opencode", "guardian_served")
@@ -624,26 +957,44 @@ def train_stage4c(
                     continue
                 tgt = ids[pos + 1]
                 attn = torch.ones_like(ids)
+                seg_b = int((r.get("segment") or (0, 1))[1])
+                tot_t = int(r.get("total_turns") or 1)
+                is_mid_seg = kind in ("native_opencode", "guardian_served") and seg_b < tot_t
                 try:
                     with torch.autocast("cuda", dtype=torch.bfloat16):
-                        out_p = backbone(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
+                        out_p = eval_bb(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
                         h_pol = (out_p.last_hidden_state if hasattr(out_p, "last_hidden_state") else out_p[0])[0]
                     for s in range(0, pos.numel(), 2048):
                         e = min(s + 2048, pos.numel())
                         with torch.autocast("cuda", dtype=torch.bfloat16):
-                            logits = head(h_pol.index_select(0, pos[s:e]))
-                        nll_sum += float(F.cross_entropy(logits.float(), tgt[s:e], reduction="sum").item())
+                            logits = eval_hd(h_pol.index_select(0, pos[s:e]))
+                        lf = logits.float()
+                        tgt_c = tgt[s:e]
+                        nll_sum += float(F.cross_entropy(lf, tgt_c, reduction="sum").item())
                         tok_cnt += int(e - s)
+                        if is_mid_seg:
+                            lp_v = F.log_softmax(lf, dim=-1)
+                            if tool_call_id is not None:
+                                tc_mask = tgt_c == tool_call_id
+                                if bool(tc_mask.any().item()):
+                                    mid_tc_logp_sum += float(lp_v[tc_mask, tool_call_id].sum().item())
+                                    mid_tc_cnt += int(tc_mask.sum().item())
+                            non_eos = tgt_c != im_end_id
+                            if bool(non_eos.any().item()):
+                                mid_eos_prob_sum += float(lp_v[non_eos, im_end_id].exp().sum().item())
+                                mid_eos_cnt += int(non_eos.sum().item())
+                            del lp_v
+                        del lf
                     if do_kl and vi < kl_max_rows:
-                        with model.disable_adapter(), torch.autocast("cuda", dtype=torch.bfloat16):
-                            out_r = backbone(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
+                        with eval_m.disable_adapter(), torch.autocast("cuda", dtype=torch.bfloat16):
+                            out_r = eval_bb(input_ids=ids[None], attention_mask=attn[None], use_cache=False)
                             h_ref = (out_r.last_hidden_state if hasattr(out_r, "last_hidden_state") else out_r[0])[0]
                         sub_pos = pos[:: max(1, int(pos.numel() // 1024))] if pos.numel() > 1536 else pos
                         for s in range(0, sub_pos.numel(), 64):
                             sp = sub_pos[s : s + 64]
                             with torch.autocast("cuda", dtype=torch.bfloat16):
-                                p_log = F.log_softmax(head(h_ref.index_select(0, sp)).float(), dim=-1)
-                                q_log = F.log_softmax(head(h_pol.index_select(0, sp)).float(), dim=-1)
+                                p_log = F.log_softmax(eval_hd(h_ref.index_select(0, sp)).float(), dim=-1)
+                                q_log = F.log_softmax(eval_hd(h_pol.index_select(0, sp)).float(), dim=-1)
                             kl_sum += float((p_log.exp() * (p_log - q_log)).sum().item())
                             kl_tok += int(sp.numel())
                         del out_r, h_ref
@@ -656,25 +1007,70 @@ def train_stage4c(
                 res[f"val_nll_{kind}"] = round(nll_sum / tok_cnt, 5)
             if kl_tok:
                 res[f"full_vocab_kl_{kind}"] = round(kl_sum / kl_tok, 6)
-        model.train()
+        if mid_tc_cnt:
+            res["mid_turn_tool_call_logp"] = round(mid_tc_logp_sum / mid_tc_cnt, 5)
+        if mid_eos_cnt:
+            res["mid_turn_im_end_prob"] = round(mid_eos_prob_sum / mid_eos_cnt, 6)
+        eval_m.train()
         torch.cuda.empty_cache()
         log({"event": "eval", "at": tag, **res})
         return res
 
-    def save_checkpoint(name: str) -> tuple[Path, dict[str, Any]]:
+    def save_checkpoint(name: str, cur_model: Any = None) -> tuple[Path, dict[str, Any]]:
+        save_m = cur_model if cur_model is not None else model
         ckpt_dir = out_dir / name
         if ckpt_dir.exists():
             shutil.rmtree(ckpt_dir)
         ckpt_dir.mkdir(parents=True, exist_ok=True)
-        model.save_pretrained(str(ckpt_dir), safe_serialization=True)
-        verify = HT._tag_and_verify_adapter(ckpt_dir, base_dir, name, model)
+        save_m.save_pretrained(str(ckpt_dir), safe_serialization=True)
+        verify = HT._tag_and_verify_adapter(ckpt_dir, base_dir, name, save_m)
         log({"event": "saved_ckpt", "name": name, **verify})
         if on_save is not None:
             on_save(ckpt_dir, name)
         return ckpt_dir, verify
 
+    # Pre-Step-0: Cache exact off-policy behavior logprobs (`old_lp`) for non-base_super episodes!
+    old_lp_cache: dict[tuple[str, tuple[int, int]], torch.Tensor] = {}
+    if behavior_adapters:
+        needed_by_pol: dict[str, dict[tuple[str, tuple[int, int]], dict[str, Any]]] = {}
+        for r in rows:
+            pol = str(r.get("policy_origin") or "base_super")
+            if pol != "base_super" and pol in behavior_adapters:
+                key = (str(r["episode_uid"]), tuple(r["segment"]))
+                needed_by_pol.setdefault(pol, {})[key] = r
+        if needed_by_pol:
+            init_lora_snap = {k: v.detach().cpu().clone() for k, v in get_peft_model_state_dict(model).items()}
+            for pol, key_to_row in sorted(needed_by_pol.items()):
+                adap_dir = behavior_adapters[pol]
+                if not (adap_dir / "adapter_model.safetensors").exists():
+                    log({"event": "behavior_adapter_missing", "policy": pol, "dir": str(adap_dir)})
+                    continue
+                t_b = time.time()
+                assert _load_adapter_into_model(adap_dir), f"Failed to load behavior adapter {pol} from {adap_dir}"
+                for key, r in key_to_row.items():
+                    ids = r["input_ids"].to(device, dtype=torch.long)
+                    mask = r["loss_mask"].to(device)
+                    pos = torch.nonzero(mask[1:], as_tuple=False).squeeze(-1)
+                    if pos.numel() == 0:
+                        continue
+                    tgt = ids[pos + 1]
+                    lp = compute_active_logps(ids, pos, tgt)
+                    old_lp_cache[key] = lp.detach().cpu().to(torch.float16)
+                    del ids, mask, pos, tgt, lp
+                torch.cuda.empty_cache()
+                log({"event": "cached_behavior_old_lp", "policy": pol, "segments": len(key_to_row), "s": round(time.time() - t_b, 1)})
+            # Restore exact fresh LoRA initialization before training
+            set_peft_model_state_dict(model, init_lora_snap)
+            for p in params:
+                p.data = p.data.float()
+            del init_lora_snap
+            torch.cuda.empty_cache()
+
     opt = torch.optim.AdamW(params, lr=lr, betas=(0.9, 0.999), eps=1e-8, weight_decay=0.0)
-    planned_steps = math.ceil(len(rows) / rows_per_step)
+    if group_packed_steps:
+        planned_steps = len({int(r["step_group_idx"]) for r in rows})
+    else:
+        planned_steps = math.ceil(len(rows) / rows_per_step)
 
     def lr_at(step_i: int, total: int) -> float:
         if step_i < warmup_steps:
@@ -709,6 +1105,9 @@ def train_stage4c(
     win_grpo: list[dict[str, float]] = []
     win_rft: list[dict[str, float]] = []
     win_rows = 0
+    win_adv_sum = 0.0
+    win_group_id = ""
+    win_epoch = 1
 
     for i, row in enumerate(rows):
         ids = row["input_ids"].to(device, dtype=torch.long)
@@ -717,6 +1116,10 @@ def train_stage4c(
         if pos.numel() == 0:
             continue
         tgt = ids[pos + 1]
+        step_div = 1.0 if group_packed_steps else float(rows_per_step)
+        tok_denom = float(row["ep_total_active_tokens"]) if (episode_token_norm and row.get("ep_total_active_tokens")) else None
+        old_key = (str(row["episode_uid"]), tuple(row["segment"]))
+        old_lp_t = old_lp_cache[old_key].to(device=device, dtype=torch.float32) if old_key in old_lp_cache else None
         try:
             ref_lp = compute_ref_logps(ids, pos, tgt)
             metrics = HT.hybrid_chunked_backward_one_row(
@@ -726,10 +1129,12 @@ def train_stage4c(
                 pos=pos,
                 tgt=tgt,
                 ref_lp=ref_lp,
+                old_lp=old_lp_t,
+                token_norm_denom=tok_denom,
                 pool=row["pool"],
                 advantage=float(row["advantage"]),
                 row_weight=float(row["weight"]),
-                step_divisor=float(rows_per_step),
+                step_divisor=step_div,
                 lambda_rft=lambda_rft,
                 eps_low=eps_low,
                 eps_high=eps_high,
@@ -740,8 +1145,14 @@ def train_stage4c(
             if row["pool"] == "grpo":
                 metrics["reward"] = float(row["reward"])
                 win_grpo.append(metrics)
+                if episode_token_norm and tok_denom:
+                    win_adv_sum += float(row["weight"]) * (float(tgt.numel()) / tok_denom) * float(row["advantage"])
+                else:
+                    win_adv_sum += float(row["weight"]) * float(row["advantage"])
             else:
                 win_rft.append(metrics)
+            win_group_id = str(row.get("group_id") or row.get("task_id") or "")
+            win_epoch = int(row.get("epoch") or 1)
             tokens_seen += int(ids.numel())
         except torch.OutOfMemoryError:
             skipped_oom += 1
@@ -751,17 +1162,26 @@ def train_stage4c(
             del ids, mask, pos, tgt
             if "ref_lp" in locals():
                 del ref_lp
+            if old_lp_t is not None:
+                del old_lp_t
 
         win_rows += 1
         last_row = i == len(rows) - 1
-        if win_rows == rows_per_step or last_row:
+        if group_packed_steps:
+            end_of_step = last_row or (int(rows[i + 1]["step_group_idx"]) != int(row["step_group_idx"]))
+        else:
+            end_of_step = (win_rows == rows_per_step) or last_row
+
+        if end_of_step:
+            if group_packed_steps and skipped_oom == 0:
+                assert abs(win_adv_sum) < 1e-5, f"Step {step + 1} ({win_group_id}) violated zero-sum: {win_adv_sum}"
             elapsed = time.time() - t_train
             if step == 4:
-                pace_per_row = elapsed / max(1, i + 1)
-                est_steps = max(step + 6, int(budget_s / max(1e-3, pace_per_row * rows_per_step)))
+                pace_per_step = elapsed / max(1, step + 1)
+                est_steps = max(step + 6, int(budget_s / max(1e-3, pace_per_step)))
                 if est_steps < planned_steps:
                     planned_steps = est_steps
-                    log({"event": "pace_adjust", "pace_s_per_row": round(pace_per_row, 2), "planned_steps": planned_steps})
+                    log({"event": "pace_adjust", "pace_s_per_step": round(pace_per_step, 2), "planned_steps": planned_steps})
 
             gn = float(torch.nn.utils.clip_grad_norm_(params, max_grad_norm))
             cur_lr = lr_at(step, planned_steps)
@@ -783,6 +1203,9 @@ def train_stage4c(
                     "event": "step",
                     "step": step + 1,
                     "of": planned_steps,
+                    "epoch": win_epoch,
+                    "group_id": win_group_id if group_packed_steps else None,
+                    "step_adv_sum": round(win_adv_sum, 7) if group_packed_steps else None,
                     "rows_done": i + 1,
                     "lr": round(cur_lr, 8),
                     "grad_norm": round(gn, 5),
@@ -834,7 +1257,7 @@ def train_stage4c(
             opt.step()
             opt.zero_grad(set_to_none=True)
             step += 1
-            win_grpo, win_rft, win_rows = [], [], 0
+            win_grpo, win_rft, win_rows, win_adv_sum = [], [], 0, 0.0
 
             mid_step = max(2, planned_steps // 2)
             mid_name = f"{run_name}-mid"
@@ -856,17 +1279,20 @@ def train_stage4c(
                     status = "ok_budget_reached"
                 break
 
-    # Save raw final (alpha=1.0) AND run built-in `$0` Weight-Space Souping Sweep!
+    # Save raw final (alpha=1.0) AND run built-in `$0` Weight-Space Souping Sweep + Multi-Ckpt Gate 1 Shootout!
     soup_table: dict[str, Any] = {}
     best_soup_alpha = 1.0
     parity_results: dict[str, Any] = {}
+    gate1_shootout: dict[str, Any] = {}
+    gate1_winner_name = ""
 
     if status.startswith("ok") and step > 0:
         raw_name = f"{run_name}-raw"
         ckpt_p, vinfo = save_checkpoint(raw_name)
         saved_ckpts[raw_name] = {"path": str(ckpt_p), "step": step, **vinfo}
 
-        # Snapshot lora_B weights on CPU for exact zero-drift alpha scaling
+        # Snapshot full r=32 state on CPU before scaling/shootout
+        lr_full_state = {k: v.detach().cpu().clone() for k, v in get_peft_model_state_dict(model).items()}
         b_snapshot = {
             name: p.detach().cpu().clone()
             for name, p in model.named_parameters()
@@ -877,16 +1303,19 @@ def train_stage4c(
             scale_lora_b_from_snapshot(model, b_snapshot, a)
             a_key = f"{a:.2f}"
             soup_table[a_key] = evaluate_suite(f"{run_name}_soup_{a_key}", include_full_vocab_kl=True)
-            # Track alpha=1.0 as raw eval
             if abs(a - 1.0) < 1e-6:
                 evals[raw_name] = soup_table[a_key]
 
         best_soup_alpha = pick_best_soup_alpha(
-            soup_table, evals["base_super"], max_safe_kl=max_safe_kl, oc_weight=oc_soup_weight
+            soup_table,
+            evals["base_super"],
+            max_safe_kl=max_safe_kl,
+            oc_weight=oc_soup_weight,
+            contrastive_soup=contrastive_soup,
         )
         log({"event": "soup_selected", "best_alpha": best_soup_alpha, "soup_table": soup_table})
 
-        # Save Pareto-optimal souped adapter cleanly!
+        # Save Pareto-optimal Little Risk souped adapter cleanly!
         scale_lora_b_from_snapshot(model, b_snapshot, best_soup_alpha)
         soup_name = f"{run_name}-soup"
         ckpt_s, vinfo_s = save_checkpoint(soup_name)
@@ -901,8 +1330,124 @@ def train_stage4c(
                 parity_results[raw_name] = HT._eval_opencode_parity(model, tokenizer, parity_jsonl, device)
                 log({"event": "opencode_parity", "ckpt": raw_name, **parity_results[raw_name]})
 
+        # Build Gate 1 candidate scoreboard
+        def _record_g1(cname: str, metrics: dict[str, Any], meta_info: dict[str, Any]) -> None:
+            sc = score_gate1_candidate(metrics, evals["base_super"], max_safe_kl=max_safe_kl, oc_weight=oc_soup_weight)
+            gate1_shootout[cname] = {**meta_info, **sc}
+
+        for a_key, metrics in soup_table.items():
+            _record_g1(f"{run_name}-soup@{a_key}", metrics, {"family": "little_risk", "alpha": float(a_key)})
+        mid_name = f"{run_name}-mid"
+        if mid_name in evals:
+            _record_g1(mid_name, evals[mid_name], {"family": "little_risk_mid", "alpha": 1.0})
+
+        # `$0` Multi-Checkpoint Gate 1 Shootout vs big-risk-r2-low-kl and lossless r=64 blended soup!
+        if br2_soup_dir and (br2_soup_dir / "adapter_model.safetensors").exists():
+            try:
+                assert _load_adapter_into_model(br2_soup_dir), f"Failed to load br2_soup from {br2_soup_dir}"
+                br2_full_state = {k: v.detach().cpu().clone() for k, v in get_peft_model_state_dict(model).items()}
+                br2_b_snap = {
+                    name: p.detach().cpu().clone()
+                    for name, p in model.named_parameters()
+                    if p.requires_grad and "lora_B" in name
+                }
+                br2_alphas = (0.35, 0.50, 0.65)
+                best_br2_a = 0.50
+                best_br2_sc = -1e9
+                for ba in br2_alphas:
+                    scale_lora_b_from_snapshot(model, br2_b_snap, ba)
+                    ev = evaluate_suite(f"br2_low_kl_{ba:.2f}", include_full_vocab_kl=True)
+                    evals[f"br2-low-kl@{ba:.2f}"] = ev
+                    _record_g1(f"br2-low-kl@{ba:.2f}", ev, {"family": "br2_low_kl", "alpha": ba})
+                    sc_val = gate1_shootout[f"br2-low-kl@{ba:.2f}"]["composite_score"]
+                    if gate1_shootout[f"br2-low-kl@{ba:.2f}"]["kl_ok"] and sc_val > best_br2_sc:
+                        best_br2_sc = sc_val
+                        best_br2_a = ba
+
+                # Lossless r=64 (alpha=128) exact weight-space blend: W_base + w1*Delta_LR + w2*Delta_BR2
+                blend_grid = ((0.50, 0.35), (0.65, 0.35), (0.35, 0.50), (0.50, 0.50))
+                base_unloaded = model.unload()
+                model_args_64 = ModelArguments(
+                    model_name_or_path=str(base_dir),
+                    use_peft=True,
+                    lora_r=lora_r * 2,
+                    lora_alpha=lora_alpha * 2,
+                    lora_dropout=0.0,
+                    lora_target_modules=LORA_TARGETS,
+                    lora_task_type="CAUSAL_LM",
+                )
+                peft_cfg_64 = configure_adapter_training(
+                    SimpleNamespace(unfreeze_layers_patterns=None, freeze_layers_patterns=None),
+                    base_unloaded,
+                    model_args_64,
+                    "CAUSAL_LM",
+                )
+                if hasattr(peft_cfg_64, "exclude_modules") and not peft_cfg_64.exclude_modules:
+                    peft_cfg_64.exclude_modules = r".*visual.*"
+                blend_model, _ = build_peft_model(
+                    base_unloaded, peft_cfg_64, SimpleNamespace(gradient_checkpointing=False, bf16=True)
+                )
+                for p in blend_model.parameters():
+                    if p.requires_grad:
+                        p.data = p.data.to(device=device, dtype=torch.float32)
+                for w1, w2 in blend_grid:
+                    cat_state = build_concat_r64_state(lr_full_state, br2_full_state, w1, w2)
+                    set_peft_model_state_dict(blend_model, cat_state)
+                    for p in blend_model.parameters():
+                        if p.requires_grad:
+                            p.data = p.data.to(device=device, dtype=torch.float32)
+                    btag = f"blend-lr{w1:.2f}-br2_{w2:.2f}"
+                    ev = evaluate_suite(btag, include_full_vocab_kl=True, cur_model=blend_model)
+                    evals[btag] = ev
+                    _record_g1(btag, ev, {"family": "blended_r64", "w1_lr": w1, "w2_br2": w2})
+
+                # Select overall Gate 1 winner across all families
+                all_cands = list(gate1_shootout.items())
+                passing_cands = [x for x in all_cands if x[1]["passes_all"]]
+                pool_cands = passing_cands or [x for x in all_cands if x[1]["kl_ok"] and x[1]["nll_ok"] and x[1]["eos_ok"]] or [x for x in all_cands if x[1]["kl_ok"]] or all_cands
+                gate1_winner_name, winner_info = max(pool_cands, key=lambda x: x[1]["composite_score"])
+                log({"event": "gate1_shootout_winner", "winner": gate1_winner_name, "info": winner_info})
+
+                # Materialize & parity-check winner if it is br2_low_kl or blended_r64
+                if winner_info["family"] == "blended_r64":
+                    w1, w2 = float(winner_info["w1_lr"]), float(winner_info["w2_br2"])
+                    cat_state = build_concat_r64_state(lr_full_state, br2_full_state, w1, w2)
+                    set_peft_model_state_dict(blend_model, cat_state)
+                    for p in blend_model.parameters():
+                        if p.requires_grad:
+                            p.data = p.data.float()
+                    wname = f"{run_name}-gate1-winner"
+                    ckpt_w, vinfo_w = save_checkpoint(wname, cur_model=blend_model)
+                    saved_ckpts[wname] = {"path": str(ckpt_w), "winner_tag": gate1_winner_name, **vinfo_w}
+                    if parity_jsonl and parity_jsonl.exists():
+                        parity_results[wname] = HT._eval_opencode_parity(blend_model, tokenizer, parity_jsonl, device)
+                        log({"event": "opencode_parity", "ckpt": wname, **parity_results[wname]})
+                elif winner_info["family"] == "br2_low_kl":
+                    # Save exact r=32 scaled BR2 adapter via blend_model? Wait: blend_model is r=64; use w1=0, w2=ba cleanly!
+                    ba = float(winner_info["alpha"])
+                    cat_state = build_concat_r64_state(lr_full_state, br2_full_state, 0.0, ba)
+                    set_peft_model_state_dict(blend_model, cat_state)
+                    for p in blend_model.parameters():
+                        if p.requires_grad:
+                            p.data = p.data.float()
+                    wname = f"{run_name}-gate1-winner"
+                    ckpt_w, vinfo_w = save_checkpoint(wname, cur_model=blend_model)
+                    saved_ckpts[wname] = {"path": str(ckpt_w), "winner_tag": gate1_winner_name, **vinfo_w}
+                    if parity_jsonl and parity_jsonl.exists():
+                        parity_results[wname] = HT._eval_opencode_parity(blend_model, tokenizer, parity_jsonl, device)
+                        log({"event": "opencode_parity", "ckpt": wname, **parity_results[wname]})
+                model = blend_model
+            except Exception as exc:
+                log({"event": "multi_ckpt_shootout_error", "error": repr(exc)})
+        else:
+            all_cands = list(gate1_shootout.items())
+            if all_cands:
+                passing_cands = [x for x in all_cands if x[1]["passes_all"]]
+                pool_cands = passing_cands or [x for x in all_cands if x[1]["kl_ok"]] or all_cands
+                gate1_winner_name = max(pool_cands, key=lambda x: x[1]["composite_score"])[0]
+
     # Apples-to-apples benchmark of previous Stage 4B+ Hybrid champion AFTER all new checkpoints are saved!
-    if prev_champion_dir and (prev_champion_dir / "adapter_model.safetensors").exists():
+    if prev_champion_dir and (prev_champion_dir / "adapter_model.safetensors").exists() and not (br2_soup_dir and (br2_soup_dir / "adapter_model.safetensors").exists()):
         try:
             if _load_adapter_into_model(prev_champion_dir):
                 evals["prev_stage4b_hybrid_final"] = evaluate_suite("prev_stage4b_hybrid_final", include_full_vocab_kl=True)
@@ -922,6 +1467,8 @@ def train_stage4c(
         "train_s": round(time.time() - t_train, 1),
         "total_s": round(time.time() - t_start, 1),
         "best_soup_alpha": best_soup_alpha,
+        "gate1_winner": gate1_winner_name,
+        "gate1_shootout": gate1_shootout,
         "soup_sweep": soup_table,
         "saved": saved_ckpts,
         "evals": evals,
@@ -931,6 +1478,9 @@ def train_stage4c(
             "lr_floor_frac": lr_floor_frac,
             "warmup_steps": warmup_steps,
             "rows_per_step": rows_per_step,
+            "group_packed_steps": group_packed_steps,
+            "episode_token_norm": episode_token_norm,
+            "contrastive_soup": contrastive_soup,
             "lora_r": lora_r,
             "lora_alpha": lora_alpha,
             "lambda_rft": lambda_rft,
@@ -941,10 +1491,13 @@ def train_stage4c(
             "abort_full_vocab_kl": abort_full_vocab_kl,
             "max_safe_kl": max_safe_kl,
             "oc_soup_weight": oc_soup_weight,
+            "soup_alphas": list(soup_alphas),
+            "behavior_adapters": {k: str(v) for k, v in (behavior_adapters or {}).items()},
+            "br2_soup_dir": str(br2_soup_dir) if br2_soup_dir else None,
             "resume_adapter": str(resume_adapter) if resume_adapter else None,
         },
     }
-    log({"event": "done", "status": status, "steps": step, "best_soup_alpha": best_soup_alpha, "train_s": result["train_s"]})
+    log({"event": "done", "status": status, "steps": step, "best_soup_alpha": best_soup_alpha, "gate1_winner": gate1_winner_name, "train_s": result["train_s"]})
     (out_dir / f"{run_name}_train_summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     log_fh.close()
     gc.collect()
@@ -965,17 +1518,35 @@ def main() -> int:
     ap.add_argument("--parity-jsonl", type=Path, default=None)
     ap.add_argument("--resume-adapter", type=Path, default=None)
     ap.add_argument("--prev-champion-dir", type=Path, default=None)
+    ap.add_argument("--br2-soup-dir", type=Path, default=None)
+    ap.add_argument("--behavior-adapters", default="", help="Comma-separated name=path pairs for exact off-policy old_lp caching")
     ap.add_argument("--max-row-tokens", type=int, default=62000)
     ap.add_argument("--rows-per-step", type=int, default=6)
+    ap.add_argument("--epochs", type=int, default=1)
+    ap.add_argument("--group-packed-steps", action="store_true")
+    ap.add_argument("--episode-token-norm", action="store_true")
+    ap.add_argument("--no-allow-untrainable", action="store_true")
+    ap.add_argument("--contrastive-soup", action="store_true")
+    ap.add_argument("--pure-guardian-grpo-oc-share", type=float, default=0.25)
     ap.add_argument("--lr", type=float, default=2.5e-5)
     ap.add_argument("--warmup-steps", type=int, default=5)
     ap.add_argument("--lambda-rft", type=float, default=0.50)
     ap.add_argument("--kl-beta", type=float, default=0.02)
+    ap.add_argument("--abort-full-vocab-kl", type=float, default=0.028)
     ap.add_argument("--max-safe-kl", type=float, default=0.015)
     ap.add_argument("--oc-soup-weight", type=float, default=0.60)
+    ap.add_argument("--soup-alphas", default="0.35,0.50,0.65,0.80,0.90,1.00")
     ap.add_argument("--time-budget-min", type=float, default=190.0)
     ap.add_argument("--rows-only", action="store_true")
     args = ap.parse_args()
+
+    beh_map: dict[str, Path] = {}
+    if args.behavior_adapters.strip():
+        for item in args.behavior_adapters.split(","):
+            if "=" in item:
+                k, v = item.split("=", 1)
+                beh_map[k.strip()] = Path(v.strip())
+    soup_alphas_t = tuple(float(x.strip()) for x in args.soup_alphas.split(",") if x.strip())
 
     work = args.work
     work.mkdir(parents=True, exist_ok=True)
@@ -1000,7 +1571,12 @@ def main() -> int:
         tokenizer_src=args.tokenizer,
         out_dir=work / "rows",
         max_row_tokens=args.max_row_tokens,
+        pure_guardian_grpo_oc_share=args.pure_guardian_grpo_oc_share,
         rows_per_step=args.rows_per_step,
+        group_packed_steps=args.group_packed_steps,
+        episode_token_norm=args.episode_token_norm,
+        allow_untrainable_neg=not args.no_allow_untrainable,
+        epochs=args.epochs,
     )
     persist(work / "rows" / "stage4c_rows_summary.json", f"{args.run_name}_rows_summary.json")
     if args.rows_only:
@@ -1022,19 +1598,26 @@ def main() -> int:
         parity_jsonl=args.parity_jsonl,
         resume_adapter=args.resume_adapter,
         prev_champion_dir=args.prev_champion_dir,
+        behavior_adapters=beh_map or None,
+        br2_soup_dir=args.br2_soup_dir,
+        group_packed_steps=args.group_packed_steps,
+        episode_token_norm=args.episode_token_norm,
+        contrastive_soup=args.contrastive_soup,
         time_budget_min=args.time_budget_min,
         lr=args.lr,
         warmup_steps=args.warmup_steps,
         rows_per_step=args.rows_per_step,
         lambda_rft=args.lambda_rft,
         kl_beta=args.kl_beta,
+        abort_full_vocab_kl=args.abort_full_vocab_kl,
         max_safe_kl=args.max_safe_kl,
         oc_soup_weight=args.oc_soup_weight,
+        soup_alphas=soup_alphas_t,
         on_save=persist,
     )
     persist(ckpt_root / f"{args.run_name}_train_log.jsonl", f"{args.run_name}_train_log.jsonl")
     persist(ckpt_root / f"{args.run_name}_train_summary.json", f"{args.run_name}_train_summary.json")
-    print(f"[job] DONE run={args.run_name} status={result['status']} steps={result['steps_completed']} best_alpha={result['best_soup_alpha']} failed_uploads={failed_uploads}", flush=True)
+    print(f"[job] DONE run={args.run_name} status={result['status']} steps={result['steps_completed']} best_alpha={result['best_soup_alpha']} gate1_winner={result.get('gate1_winner')} failed_uploads={failed_uploads}", flush=True)
     if failed_uploads:
         return 6
     return 0 if str(result["status"]).startswith("ok") else 3

@@ -470,6 +470,8 @@ def hybrid_chunked_backward_one_row(
     advantage: float,
     row_weight: float,
     step_divisor: float,
+    old_lp: Any = None,
+    token_norm_denom: float | None = None,
     lambda_rft: float = 0.50,
     eps_low: float = 0.20,
     eps_high: float = 0.28,
@@ -481,6 +483,12 @@ def hybrid_chunked_backward_one_row(
     """Exact bit-faithful chunked-LM-head forward+backward for either a GRPO or RFT row.
 
     Peak logits VRAM is O(chunk_size * vocab_size) (~1.2 GiB for chunk=2048).
+    Supports:
+      - `old_lp`: exact behavior-policy logprobs for off-policy PPO importance ratios
+        (`log_ratio = cur_lp - old_lp`) while keeping Schulman k3 KL anchored to `ref_lp`.
+      - `token_norm_denom`: episode-token-level normalization (e.g., `ep_total_active_tokens`)
+        so short closing segments do not receive 5x-15x larger per-token gradient than deep
+        multi-file audit segments.
     """
     import torch
     import torch.nn.functional as F
@@ -497,7 +505,8 @@ def hybrid_chunked_backward_one_row(
     hidden = out.last_hidden_state if hasattr(out, "last_hidden_state") else out[0]  # [1, L, H]
 
     h_det = hidden.detach().requires_grad_(True)
-    eff_scale = (row_weight if pool == "grpo" else lambda_rft * row_weight) / (float(n_act) * float(step_divisor))
+    denom = float(token_norm_denom) if (token_norm_denom is not None and token_norm_denom > 0) else float(n_act)
+    eff_scale = (row_weight if pool == "grpo" else lambda_rft * row_weight) / (denom * float(step_divisor))
 
     sum_loss = 0.0
     sum_obj = 0.0
@@ -524,11 +533,12 @@ def hybrid_chunked_backward_one_row(
             sum_ent += float(ent.sum().item())
 
         ref_c = ref_lp[s:e]
+        old_c = old_lp[s:e] if old_lp is not None else ref_c
         ref_diff = (ref_c - cur_lp).clamp(-10.0, 10.0)
         kl_tok = (torch.exp(ref_diff) - ref_diff - 1.0).clamp(0.0, kl_clamp_max)
 
         if pool == "grpo":
-            log_ratio = (cur_lp - ref_c).clamp(-5.0, 5.0)
+            log_ratio = (cur_lp - old_c).clamp(-5.0, 5.0)
             ratio = torch.exp(log_ratio)
             clipped = torch.clamp(ratio, 1.0 - eps_low, 1.0 + eps_high)
             ppo_obj = -torch.minimum(ratio * advantage, clipped * advantage)
