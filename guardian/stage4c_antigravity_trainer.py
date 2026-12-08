@@ -209,7 +209,7 @@ def build_stage4c_rows(
         msgs, tools = resolve_messages_and_tools(ep, target_dialect)
         n_turns = sum(1 for m in msgs if m["role"] == "assistant")
         k0 = force_k if force_k is not None else HD.choose_initial_k(msgs)
-        for k in range(k0, 6):
+        for k in range(k0, 9):
             bounds = HD.segment_bounds(n_turns, k, rng)
             built: list[dict[str, Any]] = []
             hit_over_cap = False
