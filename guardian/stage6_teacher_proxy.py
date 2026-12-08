@@ -104,10 +104,10 @@ PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": (0.80, 0.20, 2.50),
     "deepseek-ai/DeepSeek-V4-Pro-0813": (1.00, 0.25, 3.00),
     "MiniMaxAI/MiniMax-M3.1-Flash": (0.50, 0.12, 1.80),
-    "tencent/hy4": (0.83, 0.20, 2.50),
-    "tencent/hy4-preview": (0.83, 0.20, 2.50),
+    "tencent/hy4": (0.834, 0.042, 2.501),
+    "tencent/hy4-preview": (0.834, 0.042, 2.501),
     "tencent/hy4-flash": (0.07, 0.02, 0.28),
-    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.01, 0.20),
+    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.001, 0.20),
     "z-ai/glm-5.4": (1.40, 0.26, 4.40),
     "qwen/qwen3.8-2.4t-a95b": (2.00, 0.40, 6.00),
 }
@@ -705,6 +705,8 @@ def start_teacher_proxy(
                 fwd_req["stream_options"] = {"include_usage": True}
             if provider_name == "openrouter":
                 fwd_req["usage"] = {"include": True}
+                if "reasoning" not in fwd_req:
+                    fwd_req["reasoning"] = {"effort": "high"}
             payload = json.dumps(fwd_req, ensure_ascii=False).encode("utf-8")
             headers = {
                 "Host": up_host,
