@@ -60,6 +60,19 @@ BEDROCK_NO_CACHE: set[str] = {
     "minimax.minimax-m2.5",
 }
 
+OPENROUTER_ALIASES: dict[str, str] = {
+    "hy4": "tencent/hy4",
+    "tencent/hy4": "tencent/hy4",
+    "hy4-preview": "tencent/hy4-preview",
+    "tencent/hy4-preview": "tencent/hy4-preview",
+    "hy4-flash": "tencent/hy4-flash",
+    "or-deepseek-v4.1-flash": "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017": "deepseek/deepseek-v4.1-flash-1017",
+    "or-glm-5.4": "z-ai/glm-5.4",
+    "z-ai/glm-5.4": "z-ai/glm-5.4",
+    "or-qwen3.8-2.4t": "qwen/qwen3.8-2.4t-a95b",
+}
+
 NEBIUS_ALIASES: dict[str, str] = {
     "glm-5.4": "zai-org/GLM-5.4",
     "zai-org/GLM-5.4": "zai-org/GLM-5.4",
@@ -91,22 +104,38 @@ PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": (0.80, 0.20, 2.50),
     "deepseek-ai/DeepSeek-V4-Pro-0813": (1.00, 0.25, 3.00),
     "MiniMaxAI/MiniMax-M3.1-Flash": (0.50, 0.12, 1.80),
+    "tencent/hy4": (0.83, 0.20, 2.50),
+    "tencent/hy4-preview": (0.83, 0.20, 2.50),
+    "tencent/hy4-flash": (0.07, 0.02, 0.28),
+    "deepseek/deepseek-v4.1-flash-1017": (0.02, 0.01, 0.20),
+    "z-ai/glm-5.4": (1.40, 0.26, 4.40),
+    "qwen/qwen3.8-2.4t-a95b": (2.00, 0.40, 6.00),
 }
 
 
 class SpendTracker:
-    def __init__(self, max_nebius_usd: float = 65.0, max_aws_usd: float = 400.0, stats_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        max_nebius_usd: float = 65.0,
+        max_aws_usd: float = 400.0,
+        max_openrouter_usd: float = 74.0,
+        stats_path: Path | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self.max_nebius_usd = max_nebius_usd
         self.max_aws_usd = max_aws_usd
+        self.max_openrouter_usd = max_openrouter_usd
         self.stats_path = stats_path
         self.by_model: dict[str, dict[str, float]] = {}
         self.req_count = 0
 
-    def record(self, provider: str, model_id: str, in_tok: int, cache_read_tok: int, out_tok: int) -> None:
-        p_in, p_cache, p_out = PRICING_PER_M.get(model_id, (1.20, 0.25, 4.00))
-        uncached_in = max(0, in_tok - cache_read_tok)
-        usd = (uncached_in * p_in + cache_read_tok * p_cache + out_tok * p_out) / 1_000_000.0
+    def record(self, provider: str, model_id: str, in_tok: int, cache_read_tok: int, out_tok: int, exact_usd: float | None = None) -> None:
+        if exact_usd is not None and exact_usd >= 0.0:
+            usd = float(exact_usd)
+        else:
+            p_in, p_cache, p_out = PRICING_PER_M.get(model_id, (1.20, 0.25, 4.00))
+            uncached_in = max(0, in_tok - cache_read_tok)
+            usd = (uncached_in * p_in + cache_read_tok * p_cache + out_tok * p_out) / 1_000_000.0
         with self._lock:
             self.req_count += 1
             st = self.by_model.setdefault(
@@ -129,7 +158,8 @@ class SpendTracker:
         with self._lock:
             aws_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "bedrock"), 4)
             neb_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "nebius"), 4)
-            return {"requests": self.req_count, "aws_est_usd": aws_u, "nebius_est_usd": neb_u, "by_model": dict(self.by_model)}
+            or_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "openrouter"), 4)
+            return {"requests": self.req_count, "aws_est_usd": aws_u, "nebius_est_usd": neb_u, "openrouter_est_usd": or_u, "by_model": dict(self.by_model)}
 
     def flush(self) -> None:
         with self._lock:
@@ -140,7 +170,8 @@ class SpendTracker:
             self.stats_path.parent.mkdir(parents=True, exist_ok=True)
             aws_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "bedrock"), 4)
             neb_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "nebius"), 4)
-            payload = {"requests": self.req_count, "aws_est_usd": aws_u, "nebius_est_usd": neb_u, "by_model": self.by_model}
+            or_u = round(sum(float(v["est_usd"]) for v in self.by_model.values() if v["provider"] == "openrouter"), 4)
+            payload = {"requests": self.req_count, "aws_est_usd": aws_u, "nebius_est_usd": neb_u, "openrouter_est_usd": or_u, "by_model": self.by_model}
             self.stats_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
@@ -330,8 +361,10 @@ def start_teacher_proxy(
     aws_region: str = "us-east-1",
     aws_profile: str = "",
     nebius_api_key: str = "",
+    openrouter_api_key: str = "",
     max_nebius_usd: float = 65.0,
     max_aws_usd: float = 400.0,
+    max_openrouter_usd: float = 74.0,
     stats_path: Path | None = None,
 ) -> tuple[socketserver.ThreadingTCPServer, SpendTracker]:
     import boto3
@@ -343,17 +376,26 @@ def start_teacher_proxy(
         region_name=aws_region,
         config=Config(read_timeout=300, connect_timeout=30, retries={"max_attempts": 2}, max_pool_connections=64),
     )
-    tracker = SpendTracker(max_nebius_usd=max_nebius_usd, max_aws_usd=max_aws_usd, stats_path=stats_path)
+    tracker = SpendTracker(
+        max_nebius_usd=max_nebius_usd,
+        max_aws_usd=max_aws_usd,
+        max_openrouter_usd=max_openrouter_usd,
+        stats_path=stats_path,
+    )
     ssl_ctx = ssl.create_default_context()
 
     def _resolve_model(raw_model: str) -> tuple[str, str]:
         m = raw_model.strip()
         if m.startswith("vllm/"):
             m = m[5:]
+        if m in OPENROUTER_ALIASES:
+            return "openrouter", OPENROUTER_ALIASES[m]
         if m in BEDROCK_ALIASES:
             return "bedrock", BEDROCK_ALIASES[m]
         if m in NEBIUS_ALIASES:
             return "nebius", NEBIUS_ALIASES[m]
+        if any(m.startswith(p) for p in ("tencent/", "deepseek/", "z-ai/", "qwen/")):
+            return "openrouter", m
         if any(m.startswith(p) for p in ("us.", "global.", "amazon.", "moonshotai.")):
             return "bedrock", m
         return "nebius", m
@@ -375,7 +417,7 @@ def start_teacher_proxy(
 
         def do_GET(self) -> None:
             if self.path.rstrip("/").endswith("/models"):
-                all_ids = sorted(set(BEDROCK_ALIASES.keys()) | set(NEBIUS_ALIASES.keys()))
+                all_ids = sorted(set(OPENROUTER_ALIASES.keys()) | set(BEDROCK_ALIASES.keys()) | set(NEBIUS_ALIASES.keys()))
                 self._send_json(200, {"object": "list", "data": [{"id": x, "object": "model"} for x in all_ids]})
                 return
             if self.path.rstrip("/").endswith("/stats"):
@@ -401,11 +443,14 @@ def start_teacher_proxy(
                 self._send_json(400, {"error": {"message": f"Invalid JSON: {exc}"}})
                 return
 
-            raw_model = str(req.get("model") or "us.amazon.ergo-1.0")
+            raw_model = str(req.get("model") or "tencent/hy4")
             provider, resolved_model = _resolve_model(raw_model)
 
             if provider == "nebius" and tracker.provider_usd("nebius") >= tracker.max_nebius_usd:
                 self._send_json(429, {"error": {"message": f"Nebius safety budget cap reached (${tracker.max_nebius_usd})"}})
+                return
+            if provider == "openrouter" and tracker.provider_usd("openrouter") >= tracker.max_openrouter_usd:
+                self._send_json(429, {"error": {"message": f"OpenRouter safety budget cap reached (${tracker.max_openrouter_usd})"}})
                 return
             if provider == "bedrock" and tracker.provider_usd("bedrock") >= tracker.max_aws_usd:
                 self._send_json(429, {"error": {"message": f"AWS Bedrock safety budget cap reached (${tracker.max_aws_usd})"}})
@@ -413,8 +458,10 @@ def start_teacher_proxy(
 
             if provider == "bedrock":
                 self._handle_bedrock(req, raw_model, resolved_model)
+            elif provider == "openrouter":
+                self._handle_openai_upstream(req, raw_model, resolved_model, "openrouter", "openrouter.ai", "/api/v1/chat/completions", openrouter_api_key)
             else:
-                self._handle_nebius(req, raw_model, resolved_model)
+                self._handle_openai_upstream(req, raw_model, resolved_model, "nebius", "api.studio.nebius.com", "/v1/chat/completions", nebius_api_key)
 
         def _write_sse(self, obj: dict[str, Any]) -> None:
             payload = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8")
@@ -638,20 +685,30 @@ def start_teacher_proxy(
 
             self._send_json(502, {"error": {"message": f"Bedrock error ({model_id}): {last_err}"}})
 
-        def _handle_nebius(self, req: dict[str, Any], raw_model: str, model_id: str) -> None:
-            if not nebius_api_key:
-                self._send_json(500, {"error": {"message": "NEBIUS_API_KEY not configured"}})
+        def _handle_openai_upstream(
+            self,
+            req: dict[str, Any],
+            raw_model: str,
+            model_id: str,
+            provider_name: str,
+            up_host: str,
+            up_path: str,
+            api_key: str,
+        ) -> None:
+            if not api_key:
+                self._send_json(500, {"error": {"message": f"{provider_name} API key not configured"}})
                 return
             fwd_req = dict(req)
             fwd_req["model"] = model_id
-            # Strip OpenCode/vLLM-only fields Nebius rejects if any
             fwd_req.pop("reasoning_effort", None)
             if fwd_req.get("stream"):
                 fwd_req["stream_options"] = {"include_usage": True}
+            if provider_name == "openrouter":
+                fwd_req["usage"] = {"include": True}
             payload = json.dumps(fwd_req, ensure_ascii=False).encode("utf-8")
             headers = {
-                "Host": "api.studio.nebius.com",
-                "Authorization": f"Bearer {nebius_api_key}",
+                "Host": up_host,
+                "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
                 "Connection": "close",
             }
@@ -660,8 +717,8 @@ def start_teacher_proxy(
             for attempt in range(6):
                 conn = None
                 try:
-                    conn = http.client.HTTPSConnection("api.studio.nebius.com", 443, timeout=300, context=ssl_ctx)
-                    conn.request("POST", "/v1/chat/completions", body=payload, headers=headers)
+                    conn = http.client.HTTPSConnection(up_host, 443, timeout=300, context=ssl_ctx)
+                    conn.request("POST", up_path, body=payload, headers=headers)
                     resp = conn.getresponse()
                     if resp.status in (429, 502, 503, 504, 529) and attempt < 5:
                         try:
@@ -684,7 +741,8 @@ def start_teacher_proxy(
                                         m["reasoning_content"] = m["reasoning"]
                                 u = d.get("usage") or {}
                                 cr = int(((u.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0)
-                                tracker.record("nebius", model_id, int(u.get("prompt_tokens") or 0), cr, int(u.get("completion_tokens") or 0))
+                                exact_c = float(u["cost"]) if u.get("cost") is not None else None
+                                tracker.record(provider_name, model_id, int(u.get("prompt_tokens") or 0), cr, int(u.get("completion_tokens") or 0), exact_usd=exact_c)
                                 raw_resp = json.dumps(d, ensure_ascii=False).encode("utf-8")
                             except Exception:
                                 pass
@@ -730,7 +788,8 @@ def start_teacher_proxy(
                                     u = ev.get("usage")
                                     if isinstance(u, dict) and (u.get("prompt_tokens") or u.get("completion_tokens")):
                                         cr = int(((u.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0)
-                                        tracker.record("nebius", model_id, int(u.get("prompt_tokens") or 0), cr, int(u.get("completion_tokens") or 0))
+                                        exact_c = float(u["cost"]) if u.get("cost") is not None else None
+                                        tracker.record(provider_name, model_id, int(u.get("prompt_tokens") or 0), cr, int(u.get("completion_tokens") or 0), exact_usd=exact_c)
                                     self._write_sse(ev)
                                 except Exception:
                                     out_l = (line + "\n\n").encode("utf-8")
@@ -748,7 +807,7 @@ def start_teacher_proxy(
                             pass
                     if attempt < 5:
                         time.sleep(min(20.0, (1.8 ** attempt) + random.uniform(0.2, 1.2)))
-            self._send_json(502, {"error": {"message": f"Nebius error ({model_id}): {last_err}"}})
+            self._send_json(502, {"error": {"message": f"{provider_name} error ({model_id}): {last_err}"}})
 
     class ThreadedServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True
@@ -757,7 +816,7 @@ def start_teacher_proxy(
     srv = ThreadedServer((listen_host, listen_port), TeacherProxyHandler)
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()
-    print(f"[stage6-proxy] listening on http://{listen_host}:{listen_port} (Bedrock={aws_region}, Nebius={'ON' if nebius_api_key else 'OFF'})", flush=True)
+    print(f"[stage6-proxy] listening on http://{listen_host}:{listen_port} (Bedrock={aws_region}, OpenRouter={'ON' if openrouter_api_key else 'OFF'}, Nebius={'ON' if nebius_api_key else 'OFF'})", flush=True)
     return srv, tracker
 
 

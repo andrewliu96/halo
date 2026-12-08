@@ -370,20 +370,22 @@ def run_one_trial(task: dict[str, Any], attempt: int, args: argparse.Namespace) 
             upload_tar_b64_docker(cname, str(ans["repo_tar_b64"]), workdir)
         if runner == "livecvebench_single":
             docker_exec(cname, _BOOTSTRAP_DAEMON_CMD, workdir, timeout_s=20)
-            # PatchEval images often place the repo under /workspace while metadata lists /app (empty).
+            # PatchEval / LiveCVEBench images may place the repo under /workspace, /app, /testbed, /src, or container default cwd.
             _, probed = docker_exec(
                 cname,
                 f'if [ -d {shlex.quote(workdir)} ] && [ -n "$(ls -A {shlex.quote(workdir)} 2>/dev/null)" ]; then '
                 f'echo {shlex.quote(workdir)}; '
-                'else for d in /workspace /app /testbed /src; do '
+                'else for d in /workspace /app /testbed /src /repo /root /opt; do '
                 'if [ -d "$d" ] && [ -n "$(ls -A "$d" 2>/dev/null)" ]; then echo "$d"; exit 0; fi; '
-                'done; echo /workspace; fi',
+                'done; pwd; fi',
                 "/",
                 timeout_s=15,
             )
             if probed.strip():
-                workdir = probed.strip().splitlines()[-1].strip()
-                result["workdir"] = workdir
+                cand_wd = probed.strip().splitlines()[-1].strip()
+                if cand_wd.startswith("/"):
+                    workdir = cand_wd
+                    result["workdir"] = workdir
 
         _, init_out = docker_exec(cname, _INIT_PROBE_CMD, workdir, timeout_s=25)
         is_git, tamper_hash, repo_hash = parse_init_probe(init_out)

@@ -69,6 +69,7 @@ def main() -> int:
     ap.add_argument("--aws-region", default="us-east-1")
     ap.add_argument("--aws-profile", default="")
     ap.add_argument("--max-nebius-usd", type=float, default=62.0)
+    ap.add_argument("--max-openrouter-usd", type=float, default=74.0)
     ap.add_argument("--max-aws-usd", type=float, default=350.0)
     ap.add_argument("--bucket-uri", default="", help="Optional HF bucket prefix for periodic backup")
     ap.add_argument("--skip-passed-in", type=Path, action="append", default=[], help="Skip task_ids that already passed in these results dirs")
@@ -88,13 +89,16 @@ def main() -> int:
     args.results_dir.mkdir(parents=True, exist_ok=True)
     stats_path = args.results_dir / "proxy_spend_stats.json"
     neb_key = os.environ.get("NEBIUS_API_KEY", "").strip()
+    or_key = (os.environ.get("OPENROUTER_HALO_API_KEY") or os.environ.get("OPENROUTER_API_KEY") or "").strip()
     srv, tracker = P6.start_teacher_proxy(
         listen_host="172.28.0.1",
         listen_port=args.port,
         aws_region=args.aws_region,
         aws_profile=args.aws_profile,
         nebius_api_key=neb_key,
+        openrouter_api_key=or_key,
         max_nebius_usd=args.max_nebius_usd,
+        max_openrouter_usd=args.max_openrouter_usd,
         max_aws_usd=args.max_aws_usd,
         stats_path=stats_path,
     )
@@ -134,7 +138,7 @@ def main() -> int:
                 f"  [{done:3d}/{len(jobs)}] [{st:4s}] {r['task_id'][:30]:30s} ({r['language']:4s}) "
                 f"diff={int(bool(r['has_diff']))} {r['elapsed_s']:4.0f}s | "
                 f"pass={passed}/{done} ({100.0*passed/done:4.1f}%) | "
-                f"aws=${snap['aws_est_usd']:.2f} neb=${snap['nebius_est_usd']:.2f}"
+                f"or=${snap['openrouter_est_usd']:.2f} neb=${snap['nebius_est_usd']:.2f} aws=${snap['aws_est_usd']:.2f}"
                 + (f" err={str(r['error'])[:70]}" if r.get("error") else ""),
                 flush=True,
             )
