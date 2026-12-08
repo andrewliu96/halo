@@ -33,7 +33,8 @@ export PYTHONUNBUFFERED=1
 export PYTHONPATH="$OVERLAY"
 export HF_HOME="$WORK/hf"
 export HF_XET_HIGH_PERFORMANCE=1
-export PATH="$HOME/.local/bin:$VENV/bin:$PATH"
+export CUDA_HOME=/usr/local/cuda
+export PATH="/usr/local/cuda/bin:$HOME/.local/bin:$VENV/bin:$PATH"
 unset FLA_DISABLE_BACKEND_DISPATCH || true
 
 mkdir -p "$WORK/hf" "$WORK/models" "$OVERLAY" "$STAGE_LOCAL" "$WORK/train_${RUN_NAME}"
