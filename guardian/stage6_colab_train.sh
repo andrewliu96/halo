@@ -60,10 +60,11 @@ if [ ! -x "$VENV/bin/python" ]; then
     "peft>=0.22.0,<0.23.0" \
     "accelerate>=1.11.0,<1.12.0" \
     "bitsandbytes>=0.49.2,<0.50.0" \
-    "flash-linear-attention==0.6.1" \
+    "flash-linear-attention==0.6.0" "fla-core==0.6.0" \
     "huggingface-hub>=1.0.0,<2.0.0" \
     "datasets>=5.0.1,<6.0.0" \
-    "safetensors" "scipy" "pydantic" "typer" "einops" "pyyaml" "tqdm" "numpy" "packaging" "ninja" "setuptools" "wheel"
+    "safetensors" "scipy" "pydantic" "typer" "einops" "pyyaml" "tqdm" "numpy" "packaging" "ninja" "setuptools" "wheel" \
+    "rich" "omegaconf" "pillow" "regex" "sentencepiece" "tiktoken" "protobuf" "hf-transfer" "backoff" "click" "boto3"
   # Optional fast causal-conv1d CUDA extension (DeltaNet falls back cleanly to PyTorch conv1d if unavailable)
   uv pip install --python "$VENV/bin/python" --no-build-isolation --no-deps "causal-conv1d==1.6.2.post1" || true
 fi
