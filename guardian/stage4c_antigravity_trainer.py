@@ -727,13 +727,15 @@ def train_stage4c(
     max_safe_kl: float = 0.015,
     oc_soup_weight: float = 0.60,
     soup_alphas: tuple[float, ...] = (0.35, 0.50, 0.65, 0.80, 0.90, 1.00),
+    attn_impl: str = "flash_attention_2",
+    load_in_4bit: bool = False,
     on_save: Callable[[Path, str], None] | None = None,
 ) -> dict[str, Any]:
     import torch
     import torch.nn.functional as F
     from peft.utils import get_peft_model_state_dict, set_peft_model_state_dict
     from safetensors.torch import load_file
-    from transformers import AutoTokenizer
+    from transformers import AutoTokenizer, BitsAndBytesConfig
 
     import halo  # noqa: F401
     from halo.configs.script_arguments import ModelArguments
@@ -758,13 +760,24 @@ def train_stage4c(
     rows: list[dict[str, Any]] = data["rows"]
     val_rows: dict[str, list[dict[str, Any]]] = data["val_rows"]
 
+    qcfg = (
+        BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_use_double_quant=True,
+        )
+        if load_in_4bit
+        else None
+    )
     init_distributed()
     model, _tok = load_distributed_model(
         str(base_dir),
         ParallelismConfig(),
         torch.bfloat16,
         trust_remote_code=False,
-        attn_implementation="flash_attention_2",
+        attn_implementation=attn_impl,
+        quantization_config=qcfg,
     )
     model.config.use_cache = False
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -1553,6 +1566,10 @@ def main() -> int:
     ap.add_argument("--pure-guardian-grpo-oc-share", type=float, default=0.25)
     ap.add_argument("--lr", type=float, default=2.5e-5)
     ap.add_argument("--warmup-steps", type=int, default=5)
+    ap.add_argument("--lora-r", type=int, default=32)
+    ap.add_argument("--lora-alpha", type=int, default=64)
+    ap.add_argument("--attn-impl", default="flash_attention_2")
+    ap.add_argument("--load-in-4bit", action="store_true")
     ap.add_argument("--lambda-rft", type=float, default=0.50)
     ap.add_argument("--kl-beta", type=float, default=0.02)
     ap.add_argument("--abort-full-vocab-kl", type=float, default=0.028)
@@ -1630,12 +1647,16 @@ def main() -> int:
         lr=args.lr,
         warmup_steps=args.warmup_steps,
         rows_per_step=args.rows_per_step,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
         lambda_rft=args.lambda_rft,
         kl_beta=args.kl_beta,
         abort_full_vocab_kl=args.abort_full_vocab_kl,
         max_safe_kl=args.max_safe_kl,
         oc_soup_weight=args.oc_soup_weight,
         soup_alphas=soup_alphas_t,
+        attn_impl=args.attn_impl,
+        load_in_4bit=args.load_in_4bit,
         on_save=persist,
     )
     persist(ckpt_root / f"{args.run_name}_train_log.jsonl", f"{args.run_name}_train_log.jsonl")
