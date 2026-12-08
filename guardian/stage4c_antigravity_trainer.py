@@ -1605,20 +1605,23 @@ def main() -> int:
         else:
             print(f"[persist] uploaded {src} -> {dst_uri}", flush=True)
 
-    build_stage4c_rows(
-        data_dir=args.data_dir,
-        file_prefix=args.file_prefix,
-        tokenizer_src=args.tokenizer,
-        out_dir=work / "rows",
-        max_row_tokens=args.max_row_tokens,
-        pure_guardian_grpo_oc_share=args.pure_guardian_grpo_oc_share,
-        rows_per_step=args.rows_per_step,
-        group_packed_steps=args.group_packed_steps,
-        episode_token_norm=args.episode_token_norm,
-        allow_untrainable_neg=not args.no_allow_untrainable,
-        epochs=args.epochs,
-    )
-    persist(work / "rows" / "stage4c_rows_summary.json", f"{args.run_name}_rows_summary.json")
+    if not (work / "rows" / "stage4c_rows.pt").exists():
+        build_stage4c_rows(
+            data_dir=args.data_dir,
+            file_prefix=args.file_prefix,
+            tokenizer_src=args.tokenizer,
+            out_dir=work / "rows",
+            max_row_tokens=args.max_row_tokens,
+            pure_guardian_grpo_oc_share=args.pure_guardian_grpo_oc_share,
+            rows_per_step=args.rows_per_step,
+            group_packed_steps=args.group_packed_steps,
+            episode_token_norm=args.episode_token_norm,
+            allow_untrainable_neg=not args.no_allow_untrainable,
+            epochs=args.epochs,
+        )
+        persist(work / "rows" / "stage4c_rows_summary.json", f"{args.run_name}_rows_summary.json")
+    else:
+        print(f"[rows] reusing cached {work / 'rows' / 'stage4c_rows.pt'}", flush=True)
     if args.rows_only:
         return 0
 

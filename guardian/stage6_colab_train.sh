@@ -64,7 +64,8 @@ if [ ! -x "$VENV/bin/python" ]; then
     "huggingface-hub>=1.0.0,<2.0.0" \
     "datasets>=5.0.1,<6.0.0" \
     "safetensors" "scipy" "pydantic" "typer" "einops" "pyyaml" "tqdm" "numpy" "packaging" "ninja" "setuptools" "wheel" \
-    "rich" "omegaconf" "pillow" "regex" "sentencepiece" "tiktoken" "protobuf" "hf-transfer" "backoff" "click" "boto3"
+    "rich" "omegaconf" "pillow" "regex" "sentencepiece" "tiktoken" "protobuf" "hf-transfer" "backoff" "click" "boto3" \
+    "trl==1.14.2" "liger-kernel==0.8.4" "ruamel-yaml==0.19.1" "tabulate==0.9.0" "wandb==0.25.1" "openai==1.109.1"
   # Optional fast causal-conv1d CUDA extension (DeltaNet falls back cleanly to PyTorch conv1d if unavailable)
   uv pip install --python "$VENV/bin/python" --no-build-isolation --no-deps "causal-conv1d==1.6.2.post1" || true
 fi
