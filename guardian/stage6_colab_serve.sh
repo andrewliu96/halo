@@ -20,14 +20,17 @@ export HF_HOME="$WORK/hf"
 export HF_XET_HIGH_PERFORMANCE=1
 export PYTHONUNBUFFERED=1
 export TOKENIZERS_PARALLELISM=false
-export PATH="$HOME/.local/bin:$VENV/bin:$PATH"
+export CUDA_HOME=/usr/local/cuda
+export VLLM_USE_FLASHINFER_SAMPLER=0
+export PATH="/usr/local/cuda/bin:$HOME/.local/bin:$VENV/bin:$PATH"
 
 mkdir -p "$WORK/hf" "$WORK/models" "$OVERLAY" "$ADAP"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 df -h /
 
 echo "=== [0] Stop any existing vLLM process ==="
-pkill -f "vllm serve" || true
+pkill -9 -f "vllm serve" || true
+pkill -9 -f "VLLM::EngineCore" || true
 sleep 2
 
 echo "=== [1] Ensure uv + isolated Python 3.12 vLLM venv ==="
