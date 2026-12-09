@@ -9,8 +9,9 @@ Terminates cleanly as soon as the sentinel endpoint/job stops or MaxRuntimeInSec
 
 from __future__ import annotations
 
-import base64
+import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -22,16 +23,48 @@ def run(cmd: str, check: bool = True) -> int:
     return subprocess.run(cmd, shell=True, check=check).returncode
 
 
+def _get_hp(name: str, default: str | None = None) -> str:
+    env_key = f"SM_HP_{name.upper()}"
+    if env_key in os.environ and os.environ[env_key] != "":
+        return os.environ[env_key]
+    hp_path = Path("/opt/ml/input/config/hyperparameters.json")
+    if hp_path.exists():
+        try:
+            hps = json.loads(hp_path.read_text())
+            if name in hps and str(hps[name]) != "":
+                return str(hps[name]).strip('"')
+        except Exception:
+            pass
+    if default is not None:
+        return default
+    raise KeyError(f"Missing required SageMaker hyperparameter: {name}")
+
+
+def _pick_scratch_root() -> Path:
+    candidates = [Path("/opt/dlami/nvme"), Path("/tmp"), Path("/opt/ml/temp")]
+    best = Path("/tmp")
+    best_free = -1
+    for c in candidates:
+        if c.exists():
+            free = shutil.disk_usage(c).free
+            print(f"[sm-serve] scratch candidate {c}: {free / (1024**3):.1f} GiB free", flush=True)
+            if free > best_free:
+                best_free = free
+                best = c
+    return best / "sm_work"
+
+
 def main() -> int:
-    aws_ip = os.environ["SM_HP_AWS_IP"]
-    served_model = os.environ.get("SM_HP_SERVED_MODEL", "base-super")
-    adapter_subpath = os.environ.get("SM_HP_ADAPTER_SUBPATH", "NONE")
-    stage_uri = os.environ.get(
-        "SM_HP_STAGE_URI",
+    aws_ip = _get_hp("aws_ip")
+    served_model = _get_hp("served_model", "base-super")
+    adapter_subpath = _get_hp("adapter_subpath", "NONE")
+    stage_uri = _get_hp(
+        "stage_uri",
         "hf://buckets/northwoodsystems/halo-runs/checkpoints/stage6-hard-cwe/stage_s6",
     )
-    bucket_root = os.environ.get("SM_HP_BUCKET_ROOT", "hf://buckets/northwoodsystems/halo-runs")
-    tp_size = int(os.environ.get("SM_HP_TP_SIZE", "4"))
+    bucket_root = _get_hp("bucket_root", "hf://buckets/northwoodsystems/halo-runs")
+    tp_size = int(_get_hp("tp_size", "4"))
+    max_num_seqs = int(_get_hp("max_num_seqs", "16"))
 
     # Secrets are read from SageMaker input channel (/opt/ml/input/data/secrets) — never logged!
     sec_dir = Path("/opt/ml/input/data/secrets")
@@ -43,27 +76,33 @@ def main() -> int:
     egress_ip = subprocess.check_output("curl -sf https://ifconfig.me", shell=True, text=True).strip()
     print(f"SAGEMAKER_EGRESS_IP={egress_ip}", flush=True)
     run("nvidia-smi --query-gpu=index,name,memory.total --format=csv,noheader")
-    run("df -h / /tmp")
+    run("df -h / /tmp /opt/dlami/nvme 2>/dev/null || df -h / /tmp")
 
-    work = Path("/tmp/sm_work")
+    work = _pick_scratch_root()
     venv = work / "venv_vllm"
     overlay = work / "overlay"
     base_dir = work / "models/qwen3.8-27b-super-merged"
     merged_dir = work / "models/active-merged"
     adap_dir = work / "adapter"
-    for d in (work / "hf", work / "models", overlay, adap_dir):
+    tmp_dir = work / "tmp"
+    for d in (work / "hf", work / "models", overlay, adap_dir, tmp_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     env = os.environ.copy()
     env["HF_TOKEN"] = hf_token
     env["HF_HOME"] = str(work / "hf")
+    env["TMPDIR"] = str(tmp_dir)
     env["HF_XET_HIGH_PERFORMANCE"] = "1"
     env["TOKENIZERS_PARALLELISM"] = "false"
     env["PYTHONUNBUFFERED"] = "1"
     env["CUDA_HOME"] = "/usr/local/cuda"
     env["VLLM_USE_FLASHINFER_SAMPLER"] = "0"
 
-    # 1. Install uv + isolated Python 3.12 vLLM==0.32.0 venv on NVMe /tmp
+    # 0. Ensure openssh-client is installed for reverse SSH tunnel
+    if subprocess.run("command -v ssh >/dev/null 2>&1", shell=True).returncode != 0:
+        run("apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openssh-client")
+
+    # 1. Install uv + isolated Python 3.12 vLLM==0.32.0 venv on NVMe scratch
     if subprocess.run("command -v uv >/dev/null 2>&1", shell=True).returncode != 0:
         run("curl -LsSf https://astral.sh/uv/install.sh | sh")
     uv_bin = str(Path.home() / ".local/bin/uv") if (Path.home() / ".local/bin/uv").exists() else "uv"
@@ -164,6 +203,8 @@ def main() -> int:
         "--language-model-only",
         "--max-model-len",
         "131072",
+        "--max-num-seqs",
+        str(max_num_seqs),
         "--gpu-memory-utilization",
         "0.90",
         "--enable-prefix-caching",

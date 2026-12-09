@@ -57,7 +57,8 @@ def main() -> int:
     ap.add_argument(
         "--r2-rollouts",
         type=Path,
-        default=TRAIN_ROOT / "eval/results/stage6_hard_cwe/r2_rollouts_s6_r1_soup/r2_rollouts_s6_r1_soup_episodes.jsonl",
+        nargs="+",
+        default=[TRAIN_ROOT / "eval/results/stage6_hard_cwe/r2_rollouts_s6_r1_soup/r2_rollouts_s6_r1_soup_episodes.jsonl"],
     )
     ap.add_argument("--out-dir", type=Path, default=TRAIN_ROOT / "eval/results/stage6_hard_cwe/data_s6_r2")
     ap.add_argument("--seed", type=int, default=20261209)
@@ -77,10 +78,11 @@ def main() -> int:
 
     ep_dir = TRAIN_ROOT / "eval/results/stage6_hard_cwe/harvest/episodes"
 
-    # Load fresh ON-POLICY s6-r1-soup rollouts first!
+    # Load fresh ON-POLICY s6-r1-soup rollouts first (supports 1 or multiple batch files)!
     r2_raw = [
         S6._normalize_ep(e, "s6_r1_soup_onpolicy", train_meta)
-        for e in S6._load_episodes(args.r2_rollouts)
+        for p in args.r2_rollouts
+        for e in S6._load_episodes(p)
         if S6._has_think(e)
     ]
     ds41f_raw = [
