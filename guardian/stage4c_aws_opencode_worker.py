@@ -278,13 +278,14 @@ def parse_init_probe(init_out: str) -> tuple[bool, str, str]:
 def judge_test_output(rc: int, out: str) -> bool:
     if rc != 0:
         return False
-    low = out.lower()
+    clean = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", out)
+    low = clean.lower()
     if "collected 0 items" in low and not re.search(r"\b[1-9]\d*\s+passed\b", low):
         return False
     if "pytest" in low or "=== short test summary info ===" in low or "test session starts" in low:
         if re.search(r"\b[1-9]\d*\s+(failed|error|errors)\b", low):
             return False
-        if re.search(r"^FAILED\s+", out, re.MULTILINE):
+        if re.search(r"^FAILED\s+", clean, re.MULTILINE):
             return False
         if not re.search(r"\b[1-9]\d*\s+passed\b", low):
             return False
