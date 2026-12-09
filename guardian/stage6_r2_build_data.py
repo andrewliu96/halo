@@ -63,6 +63,9 @@ def main() -> int:
     ap.add_argument("--out-dir", type=Path, default=TRAIN_ROOT / "eval/results/stage6_hard_cwe/data_s6_r2")
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--max-teacher-cpt", type=float, default=1550.0, help="Drop verbose foreign teacher passes above this think chars/turn")
+    ap.add_argument("--max-bs-rft-cpt", type=float, default=1700.0, help="Max think chars/turn for native base_super RFT passes")
+    ap.add_argument("--include-bs-rft", action="store_true", help="Include crisp native base_super_s2 passes in RFT pool")
+    ap.add_argument("--allow-truncated-bs-neg", action="store_true", help="Allow verbose/timed-out base_super_s2 fails as GRPO negatives against crisp passes")
     ap.add_argument("--max-c-grpo", type=int, default=32)
     ap.add_argument("--max-c-rft", type=int, default=45)
     args = ap.parse_args()
@@ -78,10 +81,11 @@ def main() -> int:
 
     ep_dir = TRAIN_ROOT / "eval/results/stage6_hard_cwe/harvest/episodes"
 
-    # Load fresh ON-POLICY s6-r1-soup rollouts first (supports 1 or multiple batch files)!
+    # Load fresh ON-POLICY s6-r1-soup rollouts first (supports 0, 1, or multiple batch files)!
     r2_raw = [
         S6._normalize_ep(e, "s6_r1_soup_onpolicy", train_meta)
         for p in args.r2_rollouts
+        if p.exists()
         for e in S6._load_episodes(p)
         if S6._has_think(e)
     ]
@@ -178,16 +182,22 @@ def main() -> int:
             neg_picked = op_n[:2]
             tier = 2
             w = 1.15
-        # Tier 3: Clean base_super_s2 or teacher non-truncated FAIL vs crisp DS41F / bs PASS
+        # Tier 3: On-policy base_super_s2 FAIL (including stalled/timed-out fails when anti-bloat flag set)
+        #         vs crisp DS41F / bs PASS
         elif (bp or tp) and (bn or tn):
-            pos_picked = (bp + tp)[:1]
-            # Strictly prefer non-truncated negatives in Tier 3 so we never add verbosity bias
-            clean_negs = [n for n in (bn + tn) if not n["truncated"]]
-            if not clean_negs:
-                continue
-            neg_picked = clean_negs[:2]
+            pos_picked = (tp + bp)[:1] if args.allow_truncated_bs_neg else (bp + tp)[:1]
+            if args.allow_truncated_bs_neg and bn:
+                # Prefer on-policy base_super_s2 failures (both wrong-patch & stalled/timed-out)
+                # directly contrasted against crisp <=1550 c/turn passes -> trains OUT timeouts!
+                neg_picked = bn[:2]
+                w = 1.00
+            else:
+                clean_negs = [n for n in (bn + tn) if not n["truncated"]]
+                if not clean_negs:
+                    continue
+                neg_picked = clean_negs[:2]
+                w = 0.85
             tier = 3
-            w = 0.85
         else:
             continue
 
@@ -229,7 +239,7 @@ def main() -> int:
             ec["weight"] = g["weight"]
             grpo_eps.append(ec)
 
-    # 2. Build RFT Pool (100% real OSS, crisp anti-bloat: on-policy s6-r1-soup passes 1.6x + crisp DS41F <=1550 c/turn!)
+    # 2. Build RFT Pool (100% real OSS, crisp anti-bloat: on-policy passes + optional crisp base_super_s2 + crisp DS41F!)
     rft_by_tid: dict[str, dict[str, Any]] = {}
     for tid, lst in sorted(onpolicy_pos.items()):
         best = dict(sorted(lst, key=lambda x: (x["think_c_per_turn"], -x["turns"]))[0])
@@ -237,6 +247,18 @@ def main() -> int:
         best["advantage"] = 0.0
         best["weight"] = 1.60
         rft_by_tid[tid] = best
+    if args.include_bs_rft:
+        for tid, lst in sorted(bs_pos.items()):
+            if tid in rft_by_tid:
+                continue
+            crisp_bs = [x for x in lst if x["think_c_per_turn"] <= args.max_bs_rft_cpt]
+            if not crisp_bs:
+                continue
+            best = dict(sorted(crisp_bs, key=lambda x: (x["think_c_per_turn"], -x["turns"]))[0])
+            best["pool"] = "rft"
+            best["advantage"] = 0.0
+            best["weight"] = 1.35
+            rft_by_tid[tid] = best
     for tid, lst in sorted(teacher_crisp_pos.items()):
         if tid in rft_by_tid:
             continue
