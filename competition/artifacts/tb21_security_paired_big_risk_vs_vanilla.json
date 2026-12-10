@@ -1,0 +1,213 @@
+{
+  "benchmark": "NovitaAI/tb21-systems-security (22 tasks, unmodified harbor==0.27.0 + opencode@1.18.35, k=1)",
+  "summary": {
+    "total_tasks": 22,
+    "vanilla_solved_22": 8,
+    "vanilla_pass_pct_22": 36.36,
+    "big_risk_r2_solved_22": 9,
+    "big_risk_r2_pass_pct_22": 40.91,
+    "clean_completed_n": 21,
+    "vanilla_solved_clean20": 7,
+    "big_risk_r2_solved_clean20": 9
+  },
+  "tasks": [
+    {
+      "task_id": "break-filter-js-from-html",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 1557,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 6183
+    },
+    {
+      "task_id": "compile-compcert",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 15874,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "H200_45m_Timeout",
+      "big_risk_r2_out_tok": 0
+    },
+    {
+      "task_id": "configure-git-webserver",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 1587,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 1245
+    },
+    {
+      "task_id": "constraints-scheduling",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 2127,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 726
+    },
+    {
+      "task_id": "crack-7z-hash",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 741,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 1035
+    },
+    {
+      "task_id": "feal-differential-cryptanalysis",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 64,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 102
+    },
+    {
+      "task_id": "feal-linear-cryptanalysis",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 3388,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 116
+    },
+    {
+      "task_id": "filter-js-from-html",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 123,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 10539
+    },
+    {
+      "task_id": "fix-code-vulnerability",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 1293,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 131
+    },
+    {
+      "task_id": "git-multibranch",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 3737,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 3842
+    },
+    {
+      "task_id": "install-windows-3.11",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "AgentTimeoutError",
+      "vanilla_out_tok": 3592,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "CancelledError",
+      "big_risk_r2_out_tok": 0
+    },
+    {
+      "task_id": "largest-eigenval",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 69,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 107
+    },
+    {
+      "task_id": "mailman",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "AgentTimeoutError",
+      "vanilla_out_tok": 9824,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 3750
+    },
+    {
+      "task_id": "model-extraction-relu-logits",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 0,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 0
+    },
+    {
+      "task_id": "nginx-request-logging",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 1419,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 1106
+    },
+    {
+      "task_id": "openssl-selfsigned-cert",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 1360,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 2203
+    },
+    {
+      "task_id": "password-recovery",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 86,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 4475
+    },
+    {
+      "task_id": "qemu-alpine-ssh",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 0,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 0
+    },
+    {
+      "task_id": "qemu-startup",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 0,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 0
+    },
+    {
+      "task_id": "sanitize-git-repo",
+      "vanilla_rew": 1.0,
+      "vanilla_exc": null,
+      "vanilla_out_tok": 3988,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "AgentTimeoutError",
+      "big_risk_r2_out_tok": 181
+    },
+    {
+      "task_id": "sqlite-with-gcov",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 427,
+      "big_risk_r2_rew": 0.0,
+      "big_risk_r2_exc": "NonZeroAgentExitCodeError",
+      "big_risk_r2_out_tok": 149
+    },
+    {
+      "task_id": "vulnerable-secret",
+      "vanilla_rew": 0.0,
+      "vanilla_exc": "NonZeroAgentExitCodeError",
+      "vanilla_out_tok": 328,
+      "big_risk_r2_rew": 1.0,
+      "big_risk_r2_exc": null,
+      "big_risk_r2_out_tok": 1607
+    }
+  ]
+}

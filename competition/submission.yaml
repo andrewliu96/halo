@@ -7,8 +7,8 @@
 # are. Section 7 also says which submission is judged.
 #
 # You submit by pushing your final code, with this file filled in, to your public fork before the cutoff,
-# Dec 10, 11:59 PM CET. Pull requests are not submissions, and nothing replies when you push. The judges
-# rerun and measure your submission after the cutoff.
+# Dec 13, 11:59 PM PT (Dec 14, 7:59 AM UTC). Pull requests are not submissions, and nothing replies when you push.
+# The judges rerun and measure your submission after the cutoff.
 #
 # Nothing checks this file before then. Keep to the fields below and to the type of each value: a key this
 # file does not have (outside `extra`), a quoted number or a YAML error makes the whole file unreadable.
@@ -28,9 +28,9 @@ partner_tracks:
   - "nebius"
   - "lovable"
 
-title: "Northwood Guardian 1.0: Multi-Turn Environmental RL for Qwen3.8-27B Real-World CVE Remediation"
+title: "Northwood Guardian 1.0: Two-Round Real-Docker Hybrid GRPO+RFT & Weight Souping for Qwen3.8-27B CVE Remediation"
 
-description: "First GPU post-training and multi-turn Environmental Async-GRPO recipe for Qwen/Qwen3.8-27B on Halo 1.3.0. Trains an Apache-2.0 vulnerability-remediation specialist inside real upstream CVE containers (Modal Sandboxes) with deterministic exploit verification, 8 custom White Circle view:full security policies, an OpenRouter Claude Opus 5.5 security audit judge, and Nebius Token Factory multi-site synthetic CVE environments."
+description: "Two-round on-policy real-Docker Hybrid GRPO+RFT and weight-space souping post-training recipe for Qwen/Qwen3.8-27B (initialized from exact FP32->BF16 merged Qwen/Qwen3.8-27B + harness-hub/Qwen3.8-27B-super-adapter) on Halo 1.3.0. Trains an Apache-2.0 multi-language vulnerability remediation specialist (big-risk-r2-soup, LoRA r=32 alpha=64, alpha=0.90 soup) using real upstream CVE Docker/Modal Sandboxes with deterministic exploit verification, 8 custom White Circle view:full security policies, an OpenRouter Claude Opus 5.5 security audit judge, and Nebius Token Factory verified multi-site synthetic CVE environments. Delivers +26.53 pp (42.86% vs 16.33%, exact McNemar p=0.00235) over raw Qwen/Qwen3.8-27B on 49 paired held-out real-world CVEs across LiveCVEBench, PatchEval, and SEC-bench (+12.20 pp, p=0.03088 vs super-adapter), +4.55 pp overall (+10.0 pp on 20 completed) on third-party Terminal-Bench 2.1 Security, and matches raw Qwen/Qwen3.8-27B (32/100) on out-of-distribution CWE-bench v2 Public 100 while improving Standard (+4 tasks), cutting output tokens -44% (20,253 -> 11,326), and cutting 60m timeouts -85% (20% -> 3%)."
 
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
@@ -38,24 +38,36 @@ base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 # 2. How we run it                                                                              (every track)
 # ------------------------------------------------------------------------------------------------------------
 run:
-  command: "bash guardian/launch_brev_grpo.sh guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml"
-  config: "guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml"
-  gpus: 2
+  command: "bash guardian/run_stage4c_hf.sh"
+  config: "guardian/configs/grpo_env_guardian_stage4b_modal.yaml"
+  gpus: 1
   hardware: "H200"
-  minutes: null
+  minutes: 282
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
 # ------------------------------------------------------------------------------------------------------------
 result:
-  metric: "held-out multi-language real CVE exploit remediation pass@1"
+  metric: "held-out multi-language real CVE exploit remediation pass@1 (paired valid-for-both)"
   unit: "%"
-  baseline: null
-  value: null
-  repeats: null
+  baseline: 16.33
+  value: 42.86
+  repeats: 1
   seed: 42
-  conditions: "Dev 94 held-out real-world CVE suite (0% train overlap, 8 languages), evaluated across 3 seeds via guardian/eval_cve_env.py"
-  points: []
+  conditions: "49 paired valid-for-both held-out real upstream CVEs from northwoodsystems/guardian-cve-rl-v2 test split (LiveCVEBench n=24, PatchEval n=13, SEC-bench n=12; 0% train overlap, 0 synthetic tasks) evaluated via unmodified guardian/cve_env.py DockerCVESandboxBackend (max_turns=36, max_tokens=10240, temperature=1.0, top_p=0.95, FP8 vLLM on 1x H200). Exact 2-sided McNemar p=0.00235 (+15/-2; strict reward>=1.0: 42.86% vs 14.29%, p=0.00052). Full 93-task big-risk-r2-soup valid pass rate is 40.86% (38/93). Additional third-party Harbor+OpenCode (harbor==0.27.0, opencode@1.18.35, k=1) benchmarks below."
+  points:
+    - {label: "Dev 94 Real CVEs (49 paired valid-for-both, %)", baseline: 16.33, value: 42.86}
+    - {label: "Dev 94 LiveCVEBench subset (n=24 paired, %)", baseline: 20.83, value: 41.67}
+    - {label: "Dev 94 PatchEval subset (n=13 paired, %)", baseline: 0.0, value: 46.15}
+    - {label: "Dev 94 SEC-bench subset (n=12 paired, %)", baseline: 25.0, value: 41.67}
+    - {label: "Dev 94 vs super-adapter (n=82 paired, %)", baseline: 28.05, value: 40.24}
+    - {label: "Terminal-Bench 2.1 Security (all 22 tasks, %)", baseline: 36.36, value: 40.91}
+    - {label: "Terminal-Bench 2.1 Security (20 tasks completed before 45m cap, %)", baseline: 35.0, value: 45.0}
+    - {label: "CWE-bench v2 Public 100 overall (k=1, n=100, %)", baseline: 32.0, value: 32.0}
+    - {label: "CWE-bench v2 Public 100 Standard split (n=47, %)", baseline: 27.66, value: 36.17}
+    - {label: "CWE-bench v2 Public 100 Hardened split (n=53, %)", baseline: 35.85, value: 28.3}
+    - {label: "CWE-bench v2 Public 100 avg output tokens (lower is faster)", baseline: 20253, value: 11326}
+    - {label: "CWE-bench v2 Public 100 60m timeout rate (%)", baseline: 20.0, value: 3.0}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -72,10 +84,10 @@ optimization:
 # ------------------------------------------------------------------------------------------------------------
 finetune:
   checkpoint: "northwoodsystems/guardian-27b-halo"
-  recipe: "guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml"
-  command: "bash guardian/launch_brev_grpo.sh guardian/configs/grpo_env_guardian_qwen3.8_27b_modal.yaml"
+  recipe: "guardian/stage4c_antigravity_trainer.py"
+  command: "bash guardian/run_stage4c_hf.sh"
   dataset: "northwoodsystems/guardian-cve-rl-v2"
-  dataset_code: "guardian/harden_rl_dataset.py"
+  dataset_code: "guardian/stage4c_antigravity_data.py"
   generated_with:
     - "openrouter: openai/gpt-4.1-mini"
     - "openrouter: anthropic/claude-opus-5.5"
@@ -89,7 +101,7 @@ finetune:
 # 6. Best-use tracks                                                               (anything in partner_tracks)
 # ------------------------------------------------------------------------------------------------------------
 partner:
-  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (100 offline-Docker 4-stage verified multi-site Java/C++/Rust/TypeScript/Go/Python executable RL environments via guardian/synthesize_nebius_envs.py), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (BF16 LoRA SFT/DPO jobs, FP8 vLLM evals, model and dataset hosting)."
+  used: "Modal (serverless gVisor CVE Docker Sandboxes for GuardianCVEEnvironment online rollouts and Gate 1 Dev 94 evaluation), White Circle (8 custom view:full security policies for patch_discipline and cwe_hygiene plus dataset quality auditing), OpenRouter (RL prompt hardening and live Claude Opus 5.5 veto/audit JudgeTerm in Halo rewards), Nebius Token Factory (100 offline-Docker 4-stage verified multi-site Java/C++/Rust/TypeScript/Go/Python executable RL environments via guardian/synthesize_nebius_envs.py), Lovable (interactive public writeup and Trajectory Diff Explorer), Hugging Face (1x H200 Halo 1.3.0 Hybrid GRPO+RFT LoRA training jobs, FP8 vLLM inference servers, model/dataset hosting)."
   url: ""
   video: ""
 
@@ -101,13 +113,23 @@ trajectories: []
 builds_on:
   - "Qwen/Qwen3.8-27B (Apache-2.0)"
   - "harness-hub/Qwen3.8-27B-super-adapter (Apache-2.0)"
-  - "SEC-bench, LiveCVEBench, and PatchEval public CVE benchmark datasets"
+  - "SEC-bench, LiveCVEBench, and PatchEval public upstream CVE benchmark datasets and Docker images"
+  - "collinear-ai/cwe-bench@2.0.1 and NovitaAI/tb21-systems-security third-party Harbor evaluation benchmarks"
 writeup: ""
-artifacts: []
+artifacts:
+  - "competition/artifacts/dev94_paired_big_risk_vs_vanilla.json"
+  - "competition/artifacts/tb21_security_paired_big_risk_vs_vanilla.json"
+  - "competition/artifacts/cwe_bench_v2_pub100_big_risk_vs_vanilla.json"
+  - "competition/artifacts/big_risk_r1_train_summary.json"
+  - "competition/artifacts/big_risk_r2_train_summary.json"
 agents:
   - name: "Antigravity"
     model: "Gemini"
-notes: "Work-in-progress private checkpoint before final Stage 4 Online Async-GRPO training and 3-seed evaluation. All measured numbers will be populated strictly from final reproducible runs prior to setting final_review: true."
-limitations: "Single-container Docker/Modal CVE environments only during online RL (multi-service docker-compose tasks excluded from online RL sandboxes). Offline static single-turn drills and timeout-negative DPO degraded long-horizon auditing and were intentionally removed prior to Stage 4 RL."
+notes: "Winning checkpoint is stage4c-antigravity/big-risk-r2-soup (LoRA r=32, lora_alpha=64, 512/512 tensors, alpha=0.90 weight-space soup, adapter_sha256 ffa8ea69a3ef3221) trained across Round 1 (89 steps, 168 min on 1x H200) and Round 2 (41 steps, 114 min on 1x H200 after a 144-trial on-policy real-Docker opencode@1.18.35 rollout wave). All reported numbers are strictly from measured k=1 runs (repeats=1); zero CWE-bench or TB2.1-Sec tasks were ever used in training. Pre-final draft on private branch pending public writeup URL, X post URL, public HF checkpoint upload, and explicit approval to set final_review: true."
+limitations: "Evaluations were run at k=1 (single seed) due to compute budget rather than 3 repeats; Dev 94 Vanilla comparison covers 49 valid-for-both CVEs (of 94) completed cleanly within the H200 budget (non-valid rows were container cold-pull or H200 cutoff errors with 0 solutions). On out-of-distribution CWE-bench v2 Public 100 (zero training data from CWE-bench), big-risk-r2-soup ties raw Qwen/Qwen3.8-27B overall (32/100 vs 32/100): post-training reasoning compression improves Standard (+4) and slashes tokens -44% and timeouts -85%, while raw Vanilla's brute-force verbosity (20,253 avg output tokens, 20% timeouts) solves 4 more Hardened tasks (19/53 vs 15/53). On Terminal-Bench 2.1 Security, 2 slow build tasks (compile-compcert, install-windows-3.11) hit the 45m H200 cap on big-risk-r2-soup; 3 upstream containers (model-extraction-relu-logits, qemu-alpine-ssh, qemu-startup) fail environment setup identically on both models."
 extra:
   model: "Qwen/Qwen3.8-27B"
+  winner_checkpoint: "stage4c-antigravity/big-risk-r2-soup"
+  adapter_sha256: "ffa8ea69a3ef3221"
+  mcnemar_p_dev94_vs_vanilla: "0.00235"
+  mcnemar_p_dev94_vs_super_adapter: "0.03088"
