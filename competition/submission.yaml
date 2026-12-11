@@ -83,7 +83,7 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "northwoodsystems/guardian-27b-halo"
+  checkpoint: "northwoodsystems/guardian-27b"
   recipe: "guardian/stage4c_antigravity_trainer.py"
   command: "bash guardian/run_stage4c_hf.sh"
   dataset: "northwoodsystems/guardian-cve-rl-v2"
