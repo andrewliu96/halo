@@ -18,8 +18,8 @@ We built **`northwood-systems/guardian-27b`** — an open-weight, Apache-2.0, si
 2. **Reward & Corpus Engineering (`guardian/harden_rl_dataset.py`, `guardian/synthesize_nebius_envs.py`, `halo/rewards/scorers/whitecircle.py`):** Combined deterministic exploit verification with 8 custom White Circle `view:full` security policies (paced for 5 events/s compliance), an OpenRouter `anthropic/claude-opus-5.5` security audit `JudgeTerm`, prompt de-spoiling (`openai/gpt-4.1-mini`: `478 → 0` spoilers), and 100 offline-Docker 4-stage verified multi-site synthetic CVE environments generated via Nebius Token Factory (`northwood-systems/guardian-cve-rl-v2`).
 3. **Two-Round Hybrid GRPO+RFT + Weight-Space Souping (`guardian/stage4c_antigravity_trainer.py`, `guardian/run_stage4c_hf.sh`):**
    - Initialized from exact FP32→BF16 merged `Qwen/Qwen3.8-27B` + `harness-hub/Qwen3.8-27B-super-adapter` (`guardian/merge_lora_fp32.py`).
-   - **Round 1 (`big-risk-r1-soup`, `89` steps, `168 min` on `1× H200`):** Joint Hybrid GRPO + RFT (`lr=2.5e-5`, `kl_beta=0.02`, `lambda_rft=0.50`, LoRA `r=32`, `lora_alpha=64`, exact `base_super` KL anchor via `disable_adapter()`) over `795` clean non-PHP episodes including real-Docker native `opencode@1.18.35` trajectories, followed by held-out weight-space soup selection (`alpha=0.80`).
-   - **Round 2 On-Policy Wave + Training (`guardian-27b` / `big-risk-r2-soup`, `41` steps, `114 min` on `1× H200`):** Served merged Round 1 in FP8 on `1× H200` and ran `144` real-Docker `opencode@1.18.35` trials (`36` Go/C/C++/Java/Rust tasks × `k=4`, `0` errors, `96/140 = 68.6%` pass rate, `10` clean fresh online mixed GRPO groups), resumed Hybrid GRPO+RFT (`lr=1.2e-5`, `kl_beta=0.025`, `lambda_rft=0.50`) with balanced JS/TS/Python replay, and selected `alpha=0.90` (`adapter_sha256: ffa8ea69a3ef3221`), preserving `6/6` OpenCode XML fidelity and `<think>` structure with zero depth collapse.
+   - **Round 1 (`guardian-27b-r1-soup`, `89` steps, `168 min` on `1× H200`):** Joint Hybrid GRPO + RFT (`lr=2.5e-5`, `kl_beta=0.02`, `lambda_rft=0.50`, LoRA `r=32`, `lora_alpha=64`, exact `base_super` KL anchor via `disable_adapter()`) over `795` clean non-PHP episodes including real-Docker native `opencode@1.18.35` trajectories, followed by held-out weight-space soup selection (`alpha=0.80`).
+   - **Round 2 On-Policy Wave + Training (`guardian-27b` (Round 2 Hybrid GRPO+RFT Soup, )`guardian-27b-r2-soup`, `41` steps, `114 min` on `1× H200`):** Served merged Round 1 in FP8 on `1× H200` and ran `144` real-Docker `opencode@1.18.35` trials (`36` Go/C/C++/Java/Rust tasks × `k=4`, `0` errors, `96/140 = 68.6%` pass rate, `10` clean fresh online mixed GRPO groups), resumed Hybrid GRPO+RFT (`lr=1.2e-5`, `kl_beta=0.025`, `lambda_rft=0.50`) with balanced JS/TS/Python replay, and selected `alpha=0.90` (`adapter_sha256: ffa8ea69a3ef3221`), preserving `6/6` OpenCode XML fidelity and `<think>` structure with zero depth collapse.
 
 ## Result
 
@@ -32,10 +32,10 @@ All results are measured on `1× H200` FP8 vLLM (`131072` context, `qwen3_xml` t
 | — `PatchEval` (`n=13` paired) | Upstream `ghcr.io/fghccv/tb_format_patcheval_*` | `0/13` (`0.00%`) | **`6/13` (`46.15%`)** | **`+46.15 pp`** (`+6/-0`) |
 | — `SEC-bench` (`n=12` paired) | Upstream `hwiwonlee/secb.eval.*` | `3/12` (`25.00%`) | **`5/12` (`41.67%`)** | **`+16.67 pp`** (`+2/-0`) |
 | **vs. `Qwen3.8-27B-super-adapter` (`Dev 94`, `n=82` paired)** | Same `guardian/cve_env.py` harness | `23/82` (`28.05%`) | **`33/82` (`40.24%`)** | **`+12.20 pp`** (`+14/-4`, **McNemar `p=0.03088`**) |
-| **vs. `stage4b/hybrid-final` (`Dev 94`, `n=93` paired)** | Same `guardian/cve_env.py` harness | `26/93` (`27.96%`) | **`38/93` (`40.86%`)** | **`+12.90 pp`** (`+14/-2`, **McNemar `p=0.00418`**; 7/8 languages up, 0 regressed) |
+| **vs. `Prior Hybrid RL Baseline (R0)` (`Dev 94`, `n=93` paired)** | Same `guardian/cve_env.py` harness | `26/93` (`27.96%`) | **`38/93` (`40.86%`)** | **`+12.90 pp`** (`+14/-2`, **McNemar `p=0.00418`**; 7/8 languages up, 0 regressed) |
 | **`Terminal-Bench 2.1 Security` (`NovitaAI/tb21-systems-security`, `22` tasks)** | **100% third-party** (`harbor==0.27.0` + `opencode@1.18.35`, `k=1`, `0%` overlap) | `8/22` (`36.36%`) *(`7/20 = 35.0%` clean)* | **`9/22` (`40.91%`)** *(**`9/20 = 45.0%`** clean)* | **`+4.55 pp`** (`+4/-3`); **`+10.0 pp`** (`+4/-2`) on 20 completed before 45m cap |
 
-Per-task JSON receipts and Round 1 / Round 2 training + weight-souping summaries are committed in `competition/artifacts/`.
+Per-task JSON receipts and Round 1 (Round 2 Hybrid GRPO+RFT Soup, )Round 2 training + weight-souping summaries are committed in `competition/artifacts/`.
 
 ## How to reproduce
 
@@ -44,7 +44,7 @@ Per-task JSON receipts and Round 1 / Round 2 training + weight-souping summaries
 bash guardian/run_stage4c_hf.sh
 
 # Merge exact FP32->BF16 (Qwen/Qwen3.8-27B + super-adapter + guardian-27b) and serve FP8 vLLM on 1x H200
-ADAPTER_SUBPATH=checkpoints/stage4c-antigravity/big-risk-r2-soup \
+ADAPTER_SUBPATH=northwood-systems/guardian-27b \
 SERVED_MODEL_NAME=guardian-27b \
 bash guardian/serve_stage6_vllm_hf.sh
 

@@ -61,7 +61,7 @@ result:
     - {label: "Dev 94 PatchEval subset (n=13 paired, %)", baseline: 0.0, value: 46.15}
     - {label: "Dev 94 SEC-bench subset (n=12 paired, %)", baseline: 25.0, value: 41.67}
     - {label: "Dev 94 vs super-adapter (n=82 paired, %)", baseline: 28.05, value: 40.24}
-    - {label: "Dev 94 vs stage4b hybrid-final (n=93 paired, %)", baseline: 27.96, value: 40.86}
+    - {label: "Dev 94 vs Prior Hybrid RL Baseline (R0) (n=93 paired, %)", baseline: 27.96, value: 40.86}
     - {label: "Terminal-Bench 2.1 Security (all 22 tasks, %)", baseline: 36.36, value: 40.91}
     - {label: "Terminal-Bench 2.1 Security (20 tasks completed before 45m cap, %)", baseline: 35.0, value: 45.0}
 
@@ -113,14 +113,14 @@ builds_on:
   - "NovitaAI/tb21-systems-security third-party Harbor evaluation benchmark"
 writeup: ""
 artifacts:
-  - "competition/artifacts/dev94_paired_big_risk_vs_vanilla.json"
-  - "competition/artifacts/tb21_security_paired_big_risk_vs_vanilla.json"
-  - "competition/artifacts/big_risk_r1_train_summary.json"
-  - "competition/artifacts/big_risk_r2_train_summary.json"
+  - "competition/artifacts/dev94_paired_guardian27b_vs_vanilla.json"
+  - "competition/artifacts/tb21_security_paired_guardian27b_vs_vanilla.json"
+  - "competition/artifacts/guardian_27b_r1_train_summary.json"
+  - "competition/artifacts/guardian_27b_r2_train_summary.json"
 agents:
   - name: "Antigravity"
     model: "Gemini"
-notes: "Winning checkpoint is northwood-systems/guardian-27b (stage4c-antigravity/big-risk-r2-soup, LoRA r=32, lora_alpha=64, 512/512 tensors, alpha=0.90 weight-space soup, adapter_sha256 ffa8ea69a3ef3221) trained across Round 1 (89 steps, 168 min on 1x H200) and Round 2 (41 steps, 114 min on 1x H200 after a 144-trial on-policy real-Docker opencode@1.18.35 rollout wave). All reported numbers are strictly from measured k=1 runs (repeats=1); zero eval tasks or TB2.1-Sec tasks were used in training. Pre-final draft on private branch pending public writeup URL, X post URL, public HF flip, and explicit approval to set final_review: true."
+notes: "Winning checkpoint is northwood-systems/guardian-27b (LoRA r=32, lora_alpha=64, 512/512 tensors, alpha=0.90 weight-space soup, adapter_sha256 ffa8ea69a3ef3221) trained across Round 1 (89 steps, 168 min on 1x H200) and Round 2 (41 steps, 114 min on 1x H200 after a 144-trial on-policy real-Docker opencode@1.18.35 rollout wave). All reported numbers are strictly from measured k=1 runs (repeats=1); zero eval tasks or TB2.1-Sec tasks were used in training. Pre-final draft on private branch pending public writeup URL, X post URL, public HF flip, and explicit approval to set final_review: true."
 limitations: "Evaluations were run at k=1 (single seed) due to compute budget rather than 3 repeats; Dev 94 Vanilla comparison covers 49 valid-for-both CVEs (of 94) completed cleanly within the H200 budget (non-valid rows were container cold-pull or H200 cutoff errors with 0 solutions). On Terminal-Bench 2.1 Security, 2 slow build tasks (compile-compcert, install-windows-3.11) hit the 45m H200 cap on Guardian-27B; 3 upstream containers (model-extraction-relu-logits, qemu-alpine-ssh, qemu-startup) fail container setup identically on both models. Online RL targets single-container CVE environments (multi-container compose stacks excluded)."
 extra:
   model: "Qwen/Qwen3.8-27B"
