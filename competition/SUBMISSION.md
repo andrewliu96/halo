@@ -12,7 +12,7 @@
 
 ## What changed and why
 
-We built **`northwood-systems/guardian-27b`** — an open-weight, Apache-2.0, single-GPU (`27B` FP8) vulnerability remediation specialist post-trained on **Halo 1.3.0** via two-round on-policy real-Docker Hybrid GRPO + RFT and weight-space souping.
+We built **`northwood-systems/guardian-27b`** — an open-weight, Apache-2.0, single-GPU (`27B` FP8) vulnerability remediation specialist post-trained on **Halo 1.3.0** via two-round on-policy real-Docker Hybrid GRPO + RFT and weight-space souping. Full methodology, equations, ablations, weight-souping Pareto sweeps, and verbatim case studies are documented in the 11-page [**Guardian 27B Technical Report**](https://huggingface.co/northwood-systems/guardian-27b/blob/main/Guardian_27B_Technical_Report.pdf).
 
 1. **Multi-Turn Executable CVE Environment (`guardian/cve_env.py`):** Implemented `GuardianCVEEnvironment` executing multi-turn `bash`, `read_file`, and `edit_file` trajectories inside real upstream CVE containers (Modal Sandboxes and Linux x86_64 Docker) with SHA-256 anti-tamper guards and deterministic exploit/unit-test verification.
 2. **Reward & Corpus Engineering (`guardian/harden_rl_dataset.py`, `guardian/synthesize_nebius_envs.py`, `halo/rewards/scorers/whitecircle.py`):** Combined deterministic exploit verification with 8 custom White Circle `view:full` security policies (paced for 5 events/s compliance), an OpenRouter `anthropic/claude-opus-5.5` security audit `JudgeTerm`, prompt de-spoiling (`openai/gpt-4.1-mini`: `478 → 0` spoilers), and 100 offline-Docker 4-stage verified multi-site synthetic CVE environments generated via Nebius Token Factory (`northwood-systems/guardian-cve-rl-v2`).
