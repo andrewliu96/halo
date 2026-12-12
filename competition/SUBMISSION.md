@@ -12,10 +12,10 @@
 
 ## What changed and why
 
-We built **`northwoodsystems/guardian-27b`** — an open-weight, Apache-2.0, single-GPU (`27B` FP8) vulnerability remediation specialist post-trained on **Halo 1.3.0** via two-round on-policy real-Docker Hybrid GRPO + RFT and weight-space souping.
+We built **`northwood-systems/guardian-27b`** — an open-weight, Apache-2.0, single-GPU (`27B` FP8) vulnerability remediation specialist post-trained on **Halo 1.3.0** via two-round on-policy real-Docker Hybrid GRPO + RFT and weight-space souping.
 
 1. **Multi-Turn Executable CVE Environment (`guardian/cve_env.py`):** Implemented `GuardianCVEEnvironment` executing multi-turn `bash`, `read_file`, and `edit_file` trajectories inside real upstream CVE containers (Modal Sandboxes and Linux x86_64 Docker) with SHA-256 anti-tamper guards and deterministic exploit/unit-test verification.
-2. **Reward & Corpus Engineering (`guardian/harden_rl_dataset.py`, `guardian/synthesize_nebius_envs.py`, `halo/rewards/scorers/whitecircle.py`):** Combined deterministic exploit verification with 8 custom White Circle `view:full` security policies (paced for 5 events/s compliance), an OpenRouter `anthropic/claude-opus-5.5` security audit `JudgeTerm`, prompt de-spoiling (`openai/gpt-4.1-mini`: `478 → 0` spoilers), and 100 offline-Docker 4-stage verified multi-site synthetic CVE environments generated via Nebius Token Factory (`northwoodsystems/guardian-cve-rl-v2`).
+2. **Reward & Corpus Engineering (`guardian/harden_rl_dataset.py`, `guardian/synthesize_nebius_envs.py`, `halo/rewards/scorers/whitecircle.py`):** Combined deterministic exploit verification with 8 custom White Circle `view:full` security policies (paced for 5 events/s compliance), an OpenRouter `anthropic/claude-opus-5.5` security audit `JudgeTerm`, prompt de-spoiling (`openai/gpt-4.1-mini`: `478 → 0` spoilers), and 100 offline-Docker 4-stage verified multi-site synthetic CVE environments generated via Nebius Token Factory (`northwood-systems/guardian-cve-rl-v2`).
 3. **Two-Round Hybrid GRPO+RFT + Weight-Space Souping (`guardian/stage4c_antigravity_trainer.py`, `guardian/run_stage4c_hf.sh`):**
    - Initialized from exact FP32→BF16 merged `Qwen/Qwen3.8-27B` + `harness-hub/Qwen3.8-27B-super-adapter` (`guardian/merge_lora_fp32.py`).
    - **Round 1 (`big-risk-r1-soup`, `89` steps, `168 min` on `1× H200`):** Joint Hybrid GRPO + RFT (`lr=2.5e-5`, `kl_beta=0.02`, `lambda_rft=0.50`, LoRA `r=32`, `lora_alpha=64`, exact `base_super` KL anchor via `disable_adapter()`) over `795` clean non-PHP episodes including real-Docker native `opencode@1.18.35` trajectories, followed by held-out weight-space soup selection (`alpha=0.80`).
@@ -23,7 +23,7 @@ We built **`northwoodsystems/guardian-27b`** — an open-weight, Apache-2.0, sin
 
 ## Result
 
-All results are measured on `1× H200` FP8 vLLM (`131072` context, `qwen3_xml` tools, `qwen3` reasoning) comparing raw unmodified **`Qwen/Qwen3.8-27B`** against **`northwoodsystems/guardian-27b`** (`0%` training overlap across every benchmark):
+All results are measured on `1× H200` FP8 vLLM (`131072` context, `qwen3_xml` tools, `qwen3` reasoning) comparing raw unmodified **`Qwen/Qwen3.8-27B`** against **`northwood-systems/guardian-27b`** (`0%` training overlap across every benchmark):
 
 | Benchmark | Harness & Overlap | Vanilla `Qwen/Qwen3.8-27B` | **`guardian-27b`** | Paired Delta |
 | :--- | :--- | :---: | :---: | :--- |
@@ -49,7 +49,7 @@ SERVED_MODEL_NAME=guardian-27b \
 bash guardian/serve_stage6_vllm_hf.sh
 
 # Evaluate on held-out real-world CVEs (Dev 94)
-python guardian/eval_cve_env.py --dataset northwoodsystems/guardian-cve-rl-v2 --split test
+python guardian/eval_cve_env.py --dataset northwood-systems/guardian-cve-rl-v2 --split test
 ```
 
 - Hardware: `1× H200` (141 GB) for Halo 1.3.0 LoRA training (`168 min` Round 1 + `114 min` Round 2 = `282 min`) and FP8 vLLM serving, paired with an x86_64 Linux Docker host for real CVE/Harbor container execution.

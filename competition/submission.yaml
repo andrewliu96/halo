@@ -30,7 +30,7 @@ partner_tracks:
 
 title: "Northwood Guardian 27B: An Open-Weight, Single-GPU Model for Real-World Vulnerability Repair"
 
-description: "Two-round on-policy real-Docker Hybrid GRPO+RFT and weight-space souping post-training recipe for Qwen/Qwen3.8-27B (initialized from exact FP32->BF16 merged Qwen/Qwen3.8-27B + harness-hub/Qwen3.8-27B-super-adapter) on Halo 1.3.0. Trains an Apache-2.0, single-GPU FP8 multi-language vulnerability remediation specialist (northwoodsystems/guardian-27b, LoRA r=32 alpha=64, alpha=0.90 soup) using real upstream CVE Docker/Modal Sandboxes with deterministic exploit verification, 8 custom White Circle view:full security policies, an OpenRouter Claude Opus 5.5 security audit judge, and Nebius Token Factory verified multi-site synthetic CVE environments. Delivers +26.53 pp (42.86% vs 16.33%, 2.6x base Qwen/Qwen3.8-27B, exact McNemar p=0.00235) on 49 paired held-out real-world CVEs across LiveCVEBench, PatchEval, and SEC-bench (+12.20 pp, p=0.03088 vs super-adapter) and beats raw Qwen/Qwen3.8-27B on 100% third-party Terminal-Bench 2.1 Security (40.91% vs 36.36% overall; 45.0% vs 35.0% across the 20 completed tasks)."
+description: "Two-round on-policy real-Docker Hybrid GRPO+RFT and weight-space souping post-training recipe for Qwen/Qwen3.8-27B (initialized from exact FP32->BF16 merged Qwen/Qwen3.8-27B + harness-hub/Qwen3.8-27B-super-adapter) on Halo 1.3.0. Trains an Apache-2.0, single-GPU FP8 multi-language vulnerability remediation specialist (northwood-systems/guardian-27b, LoRA r=32 alpha=64, alpha=0.90 soup) using real upstream CVE Docker/Modal Sandboxes with deterministic exploit verification, 8 custom White Circle view:full security policies, an OpenRouter Claude Opus 5.5 security audit judge, and Nebius Token Factory verified multi-site synthetic CVE environments. Delivers +26.53 pp (42.86% vs 16.33%, 2.6x base Qwen/Qwen3.8-27B, exact McNemar p=0.00235) on 49 paired held-out real-world CVEs across LiveCVEBench, PatchEval, and SEC-bench (+12.20 pp, p=0.03088 vs super-adapter) and beats raw Qwen/Qwen3.8-27B on 100% third-party Terminal-Bench 2.1 Security (40.91% vs 36.36% overall; 45.0% vs 35.0% across the 20 completed tasks)."
 
 base_commit: "db5cca3f2f529557a50dc9c76d116469dfbbdb32"
 
@@ -54,7 +54,7 @@ result:
   value: 42.86
   repeats: 1
   seed: 42
-  conditions: "49 paired valid-for-both held-out real upstream CVEs from northwoodsystems/guardian-cve-rl-v2 test split (LiveCVEBench n=24, PatchEval n=13, SEC-bench n=12; 0% train overlap, 0 synthetic tasks) evaluated via unmodified guardian/cve_env.py DockerCVESandboxBackend (max_turns=36, max_tokens=10240, temperature=1.0, top_p=0.95, FP8 vLLM on 1x H200). Exact 2-sided McNemar p=0.00235 (+15/-2; strict reward>=1.0: 42.86% vs 14.29%, p=0.00052). Full 93-task Guardian-27B valid pass rate is 40.86% (38/93). Also evaluated on third-party NovitaAI/tb21-systems-security (unmodified harbor==0.27.0 + opencode@1.18.35, k=1)."
+  conditions: "49 paired valid-for-both held-out real upstream CVEs from northwood-systems/guardian-cve-rl-v2 test split (LiveCVEBench n=24, PatchEval n=13, SEC-bench n=12; 0% train overlap, 0 synthetic tasks) evaluated via unmodified guardian/cve_env.py DockerCVESandboxBackend (max_turns=36, max_tokens=10240, temperature=1.0, top_p=0.95, FP8 vLLM on 1x H200). Exact 2-sided McNemar p=0.00235 (+15/-2; strict reward>=1.0: 42.86% vs 14.29%, p=0.00052). Full 93-task Guardian-27B valid pass rate is 40.86% (38/93). Also evaluated on third-party NovitaAI/tb21-systems-security (unmodified harbor==0.27.0 + opencode@1.18.35, k=1)."
   points:
     - {label: "Dev 94 Real CVEs (49 paired valid-for-both, %)", baseline: 16.33, value: 42.86}
     - {label: "Dev 94 LiveCVEBench subset (n=24 paired, %)", baseline: 20.83, value: 41.67}
@@ -79,18 +79,18 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: "northwoodsystems/guardian-27b"
+  checkpoint: "northwood-systems/guardian-27b"
   recipe: "guardian/stage4c_antigravity_trainer.py"
   command: "bash guardian/run_stage4c_hf.sh"
-  dataset: "northwoodsystems/guardian-cve-rl-v2"
+  dataset: "northwood-systems/guardian-cve-rl-v2"
   dataset_code: "guardian/stage4c_antigravity_data.py"
   generated_with:
     - "openrouter: openai/gpt-4.1-mini"
     - "openrouter: anthropic/claude-opus-5.5"
     - "nebius: deepseek-ai/DeepSeek-V4-Pro-0813"
     - "nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
-  eval_command: "python guardian/eval_cve_env.py --dataset northwoodsystems/guardian-cve-rl-v2 --split test"
-  eval_data: "northwoodsystems/guardian-cve-rl-v2"
+  eval_command: "python guardian/eval_cve_env.py --dataset northwood-systems/guardian-cve-rl-v2 --split test"
+  eval_data: "northwood-systems/guardian-cve-rl-v2"
   post: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -120,11 +120,11 @@ artifacts:
 agents:
   - name: "Antigravity"
     model: "Gemini"
-notes: "Winning checkpoint is northwoodsystems/guardian-27b (stage4c-antigravity/big-risk-r2-soup, LoRA r=32, lora_alpha=64, 512/512 tensors, alpha=0.90 weight-space soup, adapter_sha256 ffa8ea69a3ef3221) trained across Round 1 (89 steps, 168 min on 1x H200) and Round 2 (41 steps, 114 min on 1x H200 after a 144-trial on-policy real-Docker opencode@1.18.35 rollout wave). All reported numbers are strictly from measured k=1 runs (repeats=1); zero eval tasks or TB2.1-Sec tasks were used in training. Pre-final draft on private branch pending public writeup URL, X post URL, public HF flip, and explicit approval to set final_review: true."
+notes: "Winning checkpoint is northwood-systems/guardian-27b (stage4c-antigravity/big-risk-r2-soup, LoRA r=32, lora_alpha=64, 512/512 tensors, alpha=0.90 weight-space soup, adapter_sha256 ffa8ea69a3ef3221) trained across Round 1 (89 steps, 168 min on 1x H200) and Round 2 (41 steps, 114 min on 1x H200 after a 144-trial on-policy real-Docker opencode@1.18.35 rollout wave). All reported numbers are strictly from measured k=1 runs (repeats=1); zero eval tasks or TB2.1-Sec tasks were used in training. Pre-final draft on private branch pending public writeup URL, X post URL, public HF flip, and explicit approval to set final_review: true."
 limitations: "Evaluations were run at k=1 (single seed) due to compute budget rather than 3 repeats; Dev 94 Vanilla comparison covers 49 valid-for-both CVEs (of 94) completed cleanly within the H200 budget (non-valid rows were container cold-pull or H200 cutoff errors with 0 solutions). On Terminal-Bench 2.1 Security, 2 slow build tasks (compile-compcert, install-windows-3.11) hit the 45m H200 cap on Guardian-27B; 3 upstream containers (model-extraction-relu-logits, qemu-alpine-ssh, qemu-startup) fail container setup identically on both models. Online RL targets single-container CVE environments (multi-container compose stacks excluded)."
 extra:
   model: "Qwen/Qwen3.8-27B"
-  winner_checkpoint: "northwoodsystems/guardian-27b"
+  winner_checkpoint: "northwood-systems/guardian-27b"
   adapter_sha256: "ffa8ea69a3ef3221"
   mcnemar_p_dev94_vs_vanilla: "0.00235"
   mcnemar_p_dev94_vs_super_adapter: "0.03088"
