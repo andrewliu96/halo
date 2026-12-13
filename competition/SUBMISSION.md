@@ -8,7 +8,7 @@
 - Reference row (optimization tracks): n/a
 - Best-use tracks: `modal`, `white-circle`, `openrouter`, `nebius`, `lovable`
 - Team lead: `@andrewliu96`
-- Branch of the public fork that holds the final code: `stage4b-antigravity` *(to be finalized/merged to `work` before pushing to `public`)*
+- Branch of the public fork that holds the final code: `guardian-27b`
 
 ## What changed and why
 
@@ -65,7 +65,7 @@ python guardian/eval_cve_env.py --dataset northwood-systems/guardian-cve-rl-v2 -
 
 - All benchmark evaluations were run at `k=1` (single seed) due to compute budget rather than 3 repeats; on `Dev 94` Vanilla, `49/94` tasks completed cleanly within the H200 credit budget (remaining rows were cold-pull or H200 cutoff errors with zero solutions).
 - On `Terminal-Bench 2.1 Security`, 2 long build tasks (`compile-compcert`, `install-windows-3.11`) were still running at the 45-minute H200 cap on `guardian-27b`, and 3 upstream containers (`model-extraction-relu-logits`, `qemu-alpine-ssh`, `qemu-startup`) fail container setup identically on both models.
-- Online RL targets single-container CVE environments (multi-container compose stacks excluded). Earlier offline SFT + timeout-negative DPO (`R1`) compressed long-horizon reasoning depth and was intentionally replaced by on-policy KL-anchored Hybrid GRPO+RFT with weight-space souping.
+- Online RL targets single-container CVE environments (multi-container compose stacks excluded). Earlier offline SFT + timeout-negative DPO compressed long-horizon reasoning depth and was intentionally replaced by on-policy KL-anchored Hybrid GRPO+RFT with weight-space souping.
 
 ## Acknowledgment
 
