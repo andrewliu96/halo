@@ -91,7 +91,7 @@ finetune:
     - "nebius: deepseek-ai/DeepSeek-V4.1-Flash-1017-fast"
   eval_command: "python guardian/eval_cve_env.py --dataset northwood-systems/guardian-cve-rl-v2 --split test"
   eval_data: "northwood-systems/guardian-cve-rl-v2"
-  post: ""
+  post: "https://x.com/andrewliu96/status/2132191507780350307"
 
 # ------------------------------------------------------------------------------------------------------------
 # 6. Best-use tracks                                                               (anything in partner_tracks)
@@ -104,7 +104,7 @@ partner:
 # ------------------------------------------------------------------------------------------------------------
 # 7. Which submission is judged, and the rest                                                   (every track)
 # ------------------------------------------------------------------------------------------------------------
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "Qwen/Qwen3.8-27B (Apache-2.0)"
